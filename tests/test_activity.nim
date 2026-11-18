@@ -275,6 +275,65 @@ suite "Opt-in agent activity":
       timeline.reduce(decoded)
       check timeline.entries.len == 1
 
+  test "agent-harbor 0.6.16 session events keep safe facts and omit private ones":
+    # One frame per discriminator added between Harbor 0.6.1 and 0.6.16, each
+    # carrying the private fields its DTO really has. The projection keeps
+    # the allowlisted facts and never copies account names, the priority
+    # initiator, captured traffic, free-text detail or an opaque payload.
+    let frames = [
+      (%*{"type": "session_waiting_for_rate_limit_reset", "account": "private-account",
+        "provider": "anthropic", "limitWindow": "5h", "resetAtMs": 1700000000000,
+        "waitSeconds": 90, "mode": "wait_out", "timestamp": 1},
+        @["provider", "limitWindow", "resetAtMs", "waitSeconds", "mode"], "attention"),
+      (%*{"type": "session_rate_limit_wait_completed", "account": "private-account",
+        "outcome": "completed", "timestamp": 1}, @["outcome"], "neutral"),
+      (%*{"type": "session_account_switched", "fromAccount": "private-account",
+        "toAccount": "private-account-2", "provider": "anthropic", "reason": "rate_limit",
+        "timestamp": 1}, @["provider", "reason"], "neutral"),
+      (%*{"type": "priority_changed", "from": "normal", "to": "high",
+        "by": "private-person", "timestamp": 1}, @["from", "to"], "neutral"),
+      (%*{"type": "llm_traffic", "exchangeId": "ex-1", "part": "request",
+        "chunkIndex": 0, "chunkCount": 2, "head": "{\"authorization\":\"private-header\"}",
+        "body": "private-prompt-body", "timestamp": 1},
+        @["part", "exchangeId", "chunkIndex", "chunkCount"], "neutral"),
+      (%*{"type": "llm_traffic_cap_reached", "capturedBytes": 1048576,
+        "maxBytes": 1048576, "droppedExchangeId": "ex-2", "timestamp": 1},
+        @["capturedBytes", "maxBytes", "droppedExchangeId"], "neutral"),
+      (%*{"type": "proxy_silence", "incidentId": "inc-1", "state": "opened",
+        "class": "after_response", "exchangeId": "ex-1", "detail": "private-detail",
+        "linkedInterventionId": "", "silentMs": 600000, "thresholdMs": 300000,
+        "unattended": true, "timestamp": 1},
+        @["state", "class", "silentMs", "thresholdMs", "unattended"], "attention"),
+      (%*{"type": "proxy_silence", "incidentId": "inc-1", "state": "closed",
+        "class": "after_response", "exchangeId": "ex-3", "detail": "private-detail",
+        "linkedInterventionId": "", "silentMs": 610000, "thresholdMs": 300000,
+        "timestamp": 2}, @["state", "class", "silentMs", "thresholdMs"], "neutral"),
+      (%*{"type": "investigation_verdict", "incidentId": "inc-1", "verdict": "stalled",
+        "mechanism": "llm_traffic", "detector": "proxy_silence", "missingEvidence": "",
+        "issue": "2026-11-07-agent-stalled.org", "investigationSessionId": "inv-1",
+        "durationMs": 42000, "timestamp": 1},
+        @["verdict", "mechanism", "issue", "durationMs"], "neutral"),
+      (%*{"type": "session_awaiting_input_kind", "request": "req-1",
+        "kind": "question_pending", "timestamp": 1}, @["request", "kind"], "neutral"),
+      (%*{"type": "session_activity_observation", "name": "restart_capture",
+        "payload": "private-payload", "timestamp": 1}, @["name"], "neutral")]
+    for (frame, fields, tone) in frames:
+      let event = harborEventToAgentEvent("s", eventFromJson(frame))
+      let wire = $event.toJson()
+      let decoded = agentEventFromJson(event.toJson())
+      check decoded.kind == aekStatus
+      check decoded.sourceType == frame["type"].getStr()
+      var names: seq[string]
+      for field in decoded.presentationFields: names.add field.name
+      check names == fields
+      for secret in ["private-account", "private-person", "private-header",
+          "private-prompt-body", "private-detail", "private-payload"]:
+        check not wire.contains(secret)
+      var timeline: ActivityTimeline
+      timeline.reduce(decoded)
+      check timeline.entries.len == 1
+      check activityPresentation(timeline.entries[0]).tone == tone
+
   test "visible revision ignores typed input and exact replay but records new chunks":
     var timeline: ActivityTimeline
     timeline.beginTurn("hello")

@@ -36,8 +36,15 @@ proc activityPresentation*(entry: ActivityEntry): ActivityPresentation =
     entry.data.status else: entry.status
   result.tone = stateTone(result.status)
   if entry.kind == aekError: result.tone = "error"
-  if entry.data.sourceType in ["agent_question", "login_required", "session_awaiting_input"]:
+  if entry.data.sourceType in ["agent_question", "login_required", "session_awaiting_input",
+      "session_waiting_for_rate_limit_reset"]:
     result.tone = "attention"
+  # An open silence incident needs the user's attention; the closing event
+  # (new traffic arrived) is ordinary status.
+  if entry.data.sourceType == "proxy_silence":
+    for field in entry.data.presentationFields:
+      if field.name == "state":
+        result.tone = if field.value == "opened": "attention" else: "neutral"
   template fact(labelText, valueText: string; semanticTone = "neutral") =
     if valueText.len > 0:
       result.facts.add ActivityFact(label: labelText, value: valueText, tone: semanticTone)
@@ -91,6 +98,22 @@ proc activityPresentation*(entry: ActivityEntry): ActivityPresentation =
         of "targetExecutor": "Current executor"
         of "targetOs": "Operating system"
         of "flushedSeq": "Flushed sequence"
+        of "limitWindow": "Limit window"
+        of "resetAtMs": "Resets at (ms)"
+        of "waitSeconds": "Wait (s)"
+        of "from": "Previous priority"
+        of "to": "Priority"
+        of "part": "Traffic part"
+        of "exchangeId": "Exchange"
+        of "chunkIndex": "Chunk"
+        of "chunkCount": "Chunks"
+        of "capturedBytes": "Captured bytes"
+        of "maxBytes": "Capture limit (bytes)"
+        of "droppedExchangeId": "Dropped exchange"
+        of "class": "Silence class"
+        of "silentMs": "Silent (ms)"
+        of "thresholdMs": "Threshold (ms)"
+        of "name": "Observation"
         of "option": "Choice"
         of "stop_reason": "Stop reason"
         of "input_tokens": "Input tokens"

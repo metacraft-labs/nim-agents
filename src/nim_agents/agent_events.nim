@@ -192,6 +192,21 @@ proc harborEventToAgentEvent*(sessionId: string;
     # fields, never a line (`activity_words`), which a fleet row shows.
     of "approval_required": @["category", "summary", "request"]
     of "context_files": @["kind", "totalCount"]
+    # agent-harbor 0.6.16 additions. Account names (`account`, `fromAccount`,
+    # `toAccount`), the initiator of a priority change (`by`), captured LLM
+    # traffic (`head`, `body`), the proxy's free-text `detail` and an
+    # observation's opaque `payload` never enter this projection.
+    of "session_waiting_for_rate_limit_reset":
+      @["provider", "limitWindow", "resetAtMs", "waitSeconds", "mode"]
+    of "session_rate_limit_wait_completed": @["outcome"]
+    of "session_account_switched": @["provider", "reason"]
+    of "priority_changed": @["from", "to"]
+    of "llm_traffic": @["part", "exchangeId", "chunkIndex", "chunkCount"]
+    of "llm_traffic_cap_reached": @["capturedBytes", "maxBytes", "droppedExchangeId"]
+    of "proxy_silence": @["state", "class", "silentMs", "thresholdMs", "unattended"]
+    of "investigation_verdict": @["verdict", "mechanism", "issue", "durationMs"]
+    of "session_awaiting_input_kind": @["request", "kind"]
+    of "session_activity_observation": @["name"]
     else: newSeq[string]()
   for key in fields:
     let value = event.raw{key}
@@ -348,7 +363,11 @@ proc harborEventToAgentEvent*(sessionId: string;
         "fleet_fence", "fleet_host", "session_started", "session_awaiting_input",
         "session_resumed", "session_ended", "proxy_credential_rotated",
         "proxy_rate_limit_absorbed", "dispatcher_restarted", "anti_halting_resume_confirmed",
-        "session_leadership_migrated", "participant", "context_injection", "login_required", "link_spans"]:
+        "session_leadership_migrated", "participant", "context_injection", "login_required", "link_spans",
+        "session_waiting_for_rate_limit_reset", "session_rate_limit_wait_completed",
+        "session_account_switched", "priority_changed", "llm_traffic", "llm_traffic_cap_reached",
+        "proxy_silence", "investigation_verdict", "session_awaiting_input_kind",
+        "session_activity_observation"]:
       result.kind = aekStatus
       result.text = event.raw{"description"}.getStr(event.raw{"output"}.getStr(event.message))
       if rawType == "context_injection": result.text = event.raw{"text"}.getStr("")
