@@ -744,3 +744,54 @@ suite "test runs":
     for node in nodesOf(moved): shapes.add $node.kind & ":" & node.id
     check ("group:" & without.items[1].id) notin shapes
     check nodesOf(moved) != fold.nodes
+
+suite "orchestration events the server sends with no description":
+  # The shapes a daemon (`ah` 0.6.17, 2026-11-28) sent for one session's
+  # proxy and relay traffic: 349 of its 352 `orchestration` events carried
+  # only a `kind` and a `payload`, and each drew as an empty line, so the
+  # timeline showed collapsed groups with no title. The types, kinds and keys
+  # are the daemon's; the values are invented (the real ones name the
+  # operator's hosts and account).
+  proc relayTunnels(): JsonNode =
+    %*{"type": "orchestration", "kind": "relay_tunnels",
+       "targetSessionId": "s1", "timestamp": 1_800_000_000_000,
+       "payload": {"captureSessionId": "c1", "final": false, "records": [
+         {"seq": 1, "time": "2026-11-27T06:35:44.489Z", "method": "CONNECT",
+          "target": "intake.example.invalid:443", "host": "intake.example.invalid",
+          "route": "device", "outcome": "tunnelled", "status": 200}]}}
+  proc proxyRequests(): JsonNode =
+    %*{"type": "orchestration", "kind": "llm_proxy_requests",
+       "targetSessionId": "s1", "timestamp": 1_800_000_001_000,
+       "payload": {"captureSessionId": "c1", "final": false, "records": [
+         {"seq": 2, "at": "2026-11-27T06:35:44.701Z", "method": "POST",
+          "host": "model.example.invalid", "path": "/v1/messages", "status": 200,
+          "requestBytes": 100, "responseBytes": 40, "latencyMs": 163,
+          "account": "an-account"}]}}
+  proc trafficSources(): JsonNode =
+    %*{"type": "orchestration", "kind": "llm_traffic_sources",
+       "targetSessionId": "s1", "timestamp": 1_800_000_002_000,
+       "payload": {"schema": 1, "recording": "on",
+                   "sessionEvents": {"capture": "remote-relay", "bodies": false},
+                   "proxyCapture": {"origin": "https://host.example.invalid:1",
+                                    "captureSessionId": "c1"},
+                   "relayTunnels": {"declared": true}}}
+
+  test "one is named by its kind, as an event the words do not know is by its type":
+    check activityLine(relayTunnels()).text == "relay tunnels"
+    check activityLine(proxyRequests()).text == "llm proxy requests"
+    check activityLine(trafficSources()).text == "llm traffic sources"
+    # A description still wins, and a model still follows it.
+    check activityLine(%*{"type": "orchestration", "kind": "model_selected",
+      "description": "Agent reported its model",
+      "payload": {"model": "m"}}).text == "Agent reported its model: m"
+    check activityLine(%*{"type": "orchestration"}).text == "orchestration"
+
+  test "a timeline of them has no line without words":
+    var fold = initTimelineFold()
+    for e in [relayTunnels(), proxyRequests(), relayTunnels(), trafficSources()]:
+      discard fold.applyJson("s1", e)
+    var empty = 0
+    for item in fold.items:
+      if item.line.strip.len == 0: inc empty
+    check fold.items.len > 0
+    check empty == 0

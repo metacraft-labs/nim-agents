@@ -191,6 +191,13 @@ proc activityLine*(node: JsonNode): ActivityLine =
   of "orchestration":
     result.kind = fakOrchestration
     result.text = node.fieldStr("description")
+    if result.text.len == 0:
+      # Most orchestration events carry no description (a daemon sent 349
+      # of 352 so, for its proxy and relay traffic: `relay_tunnels`,
+      # `llm_proxy_requests`, `llm_traffic_sources`): named by their kind,
+      # as an event these words do not know is named by its type.
+      let kind = node.fieldStr("kind")
+      result.text = if kind.len > 0: kind.replace('_', ' ') else: eventType
     let model = node.fieldChild("payload").fieldStr("model")
     if model.len > 0:
       result.text.add(": " & model)
