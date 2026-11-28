@@ -8,11 +8,12 @@
 ## answer (`cursorAnswerFromJson`), and the frames of the inbox stream
 ## `GET /api/v1/inbox/events` (`inboxNoticeOf`), which notify and carry no
 ## items: `resync` (read the inbox again) and `changed` (what changed, and
-## with the `cursor` reason the caller's cursors' moves). Two of these
-## shapes are not spelled out by the contract and are read as guessed until a
-## server serves them: the read's `cursor` block (`name`, `itemId`,
-## `visitedDepth`, `cursorVersion`) and an `ahead` on each entry of a frame's
-## `cursors`. Every reader is lenient and never raises.
+## with the `cursor` reason the caller's cursors' moves). The read's
+## `cursor` is the cursor's position (`name`, `itemId`, `visitedDepth`,
+## `cursorVersion`, and `ahead` inside it), and each entry of a frame's
+## `cursors` is the same position object, as the contract and its published
+## OpenAPI document give them (`InboxCursorPosition`, `InboxCursorAhead`).
+## Every reader is lenient and never raises.
 ##
 ## **Targets in advance.** `ahead` is where the next three Next presses and
 ## the next three Prev presses would land if nothing changed, computed by the
@@ -21,14 +22,17 @@
 ##
 ## **A press never waits** (`FastCursor`). A press switches at once to the
 ## first target the cursor holds for its direction, if the inbox still lists
-## it, and returns the post to send behind it (`expectedVersion`, the version
-## its targets were based on, and `landedOn`, the item switched to). The
-## targets held then follow the press by the same rules: after Next, the
-## item left is the first Prev target; after Prev, the Next targets are
-## worked out from the order held, since Next depends only on the order and
-## the item on screen. A press with no target held, or whose target has left
-## the inbox, waits for the answer (`pending`), and so does every press after
-## it until that answer comes.
+## it, and returns the post to send behind it: `expectedVersion`, the
+## version the presses before it leave (press *k* of a burst from one `ahead`
+## sends `basedOn + k - 1`, so each is current when it arrives), and
+## `landedOn`, the item switched to. The targets held then shift as the REST
+## contract says (§ "Fast Next and Prev", point 2): after Next from item X,
+## Next drops its first target and Prev becomes X followed by the first two
+## Prev targets; after Prev, Prev drops its first target and Next holds none
+## until an answer or the stream brings new ones, because which items a lap
+## has visited is the server's. A press with no target held, or whose target
+## has left the inbox, waits for the answer (`pending`), and so does every
+## press after it until that answer comes.
 ##
 ## **Reconciling.** Answers come back in the order the posts went out. The
 ## server's targets are taken only once every post has been answered, since
@@ -127,6 +131,7 @@ type
     version: int64           ## the server version the targets came from
     known: bool              ## the server's position has been read once
     waits: seq[bool]         ## per post in flight: whether its press waited
+    sent: int64              ## posts made since `version` was taken
 
 # ---------------------------------------------------------------------------
 # The targets of the next presses
@@ -183,8 +188,9 @@ proc aheadFromJson*(node: JsonNode): CursorAhead =
               basedOn: node.fieldNum("basedOn"))
 
 proc cursorStateFromJson*(node: JsonNode): CursorState =
-  ## The cursor block of a read with `?cursor=` (shape guessed: `name`,
-  ## `itemId`, `visitedDepth`, `cursorVersion`); not `known` when absent.
+  ## The `cursor` of a read with `?cursor=`: `name`, `itemId`,
+  ## `visitedDepth`, `cursorVersion` (its `ahead` is read beside it, by
+  ## `inboxReadFromJson`); not `known` when absent.
   if node.isNil or node.kind != JObject: return
   CursorState(known: true, name: node.fieldStr("name"),
               item: refOfWire(node.fieldChild("itemId")),
@@ -192,10 +198,14 @@ proc cursorStateFromJson*(node: JsonNode): CursorState =
               cursorVersion: node.fieldNum("cursorVersion"))
 
 proc inboxReadFromJson*(node: JsonNode): InboxRead =
-  ## A `GET /api/v1/inbox` read, the items in the order served.
+  ## A `GET /api/v1/inbox` read, the items in the order served. With
+  ## `?cursor=` it carries a top-level `cursor`, the cursor's position, whose
+  ## `ahead` holds the targets of the next presses.
+  let cursor = node.fieldChild("cursor")
   InboxRead(snapshot: inboxFromJson(node),
-            cursor: cursorStateFromJson(node.fieldChild("cursor")),
-            ahead: aheadFromJson(node.fieldChild("ahead")))
+            cursor: cursorStateFromJson(cursor),
+            ahead: (if cursor.isNil or cursor.kind != JObject: CursorAhead()
+                    else: aheadFromJson(cursor.fieldChild("ahead"))))
 
 proc cursorAnswerFromJson*(node: JsonNode): CursorAnswer =
   ## A move's answer: `{"item": <item> | null, "visitedDepth",
@@ -283,7 +293,9 @@ proc press*(fc: var FastCursor; snapshot: InboxSnapshot;
   ## the inbox nothing is posted.
   if snapshot.items.len == 0: return
   result.posts = true
-  result.post = CursorPost(direction: direction, expectedVersion: fc.version)
+  result.post = CursorPost(direction: direction,
+    expectedVersion: (if fc.version < 0: -1'i64 else: fc.version + fc.sent))
+  inc fc.sent
   let targets = if direction == pdNext: fc.ahead.next else: fc.ahead.prev
   if fc.pending or targets.len == 0 or not snapshot.holds(targets[0]):
     result.pending = true
@@ -300,8 +312,7 @@ proc press*(fc: var FastCursor; snapshot: InboxSnapshot;
       fc.ahead.prev = prev
   of pdPrev:
     fc.ahead.prev = targets[1 .. ^1]
-    fc.ahead.next = nextTargets(snapshot.orderOf, InboxCursor(current: target),
-                                AheadDepth)
+    fc.ahead.next = @[]
   fc.onScreen = target
   fc.waits.add false
   result.switched = true
@@ -311,6 +322,7 @@ proc press*(fc: var FastCursor; snapshot: InboxSnapshot;
 proc takeServer(fc: var FastCursor; version: int64; ahead: CursorAhead) =
   fc.known = true
   fc.version = version
+  fc.sent = 0
   if ahead.known: fc.ahead = ahead
 
 proc reconcileAnswer*(fc: var FastCursor; answer: CursorAnswer): Reconciled =

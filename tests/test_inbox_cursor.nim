@@ -7,8 +7,7 @@
 ## at once from what it holds and the server's bookkeeping follows.
 ##
 ## Every input is JSON written out here, in the shape of the REST contract's
-## text. A case that rests on a shape the contract does not spell out says so
-## in its name: "(shape guessed: …)".
+## text and its published OpenAPI document.
 
 import std/[json, unittest]
 import nim_agents/agent_harbor/[inbox, inbox_cursor]
@@ -104,12 +103,13 @@ suite "the targets of the next presses":
     check a.prev.len == 0
 
 suite "the cursor's wire shapes":
-  test "a read with ?cursor= keeps the items in order and carries the cursor (shape guessed: the cursor block)":
+  test "a read with ?cursor= keeps the items in order and carries the cursor's position, ahead inside it":
     let read = inboxReadFromJson(parseJson("""{
       "items": [{"id": "a@1", "kind": "ended_turn", "session": {"id": "a"}},
                 {"id": "b@1", "kind": "blocked_question", "session": {"id": "b"}}],
-      "cursor": {"name": "default", "itemId": "b@1", "visitedDepth": 2, "cursorVersion": 7},
-      "ahead": {"next": ["a@1"], "prev": ["a@1", "b@1"], "basedOn": 7}}"""))
+      "generatedAt": "2026-11-29T08:00:00Z",
+      "cursor": {"name": "default", "itemId": "b@1", "visitedDepth": 2, "cursorVersion": 7,
+                 "ahead": {"next": ["a@1"], "prev": ["a@1", "b@1"], "basedOn": 7}}}"""))
     check read.snapshot.orderOf == refs("a@1", "b@1")
     check read.cursor.known
     check read.cursor.name == "default"
@@ -120,6 +120,13 @@ suite "the cursor's wire shapes":
     check read.ahead.next == refs("a@1")
     check read.ahead.prev == refs("a@1", "b@1")
     check read.ahead.basedOn == 7
+
+  test "an ahead at the top level of a read is not the cursor's (negative control)":
+    let read = inboxReadFromJson(parseJson("""{"items": [],
+      "cursor": {"name": "default", "itemId": null, "visitedDepth": 0, "cursorVersion": 0},
+      "ahead": {"next": ["a@1"], "prev": [], "basedOn": 0}}"""))
+    check read.cursor.known
+    check not read.ahead.known
 
   test "a read without a cursor knows none, and a null itemId is on nothing":
     let plain = inboxReadFromJson(parseJson("""{"items": []}"""))
@@ -161,11 +168,11 @@ suite "the cursor's wire shapes":
     check changed.reasons == @["entered", "left", "claim"]
     check changed.cursors.len == 0
 
-  test "a cursor move told on the stream (shape guessed: ahead on each cursors entry)":
+  test "a cursor move told on the stream: each cursors entry is the whole position, ahead included":
     let moved = inboxNoticeOf("changed", """{"epoch":"e1","seq":3,"reasons":["cursor"],
-      "cursors":[{"name":"default","itemId":"b@1","cursorVersion":5,
+      "cursors":[{"name":"default","itemId":"b@1","visitedDepth":1,"cursorVersion":5,
                   "ahead":{"next":["a@1"],"prev":["c@1"],"basedOn":5}},
-                 {"name":"ci-7","itemId":null,"cursorVersion":2}]}""", "e1:3")
+                 {"name":"ci-7","itemId":null,"visitedDepth":0,"cursorVersion":2}]}""", "e1:3")
     check moved.cursors.len == 2
     let (found, notice) = moved.cursorNoticeFor("default")
     check found
@@ -202,8 +209,11 @@ suite "FastCursor: a press never waits on the server":
     check p1.post.landedOn == "a"
     let p2 = fc.press(three, pdNext)
     check p2.target == r("b")
-    check p2.post.expectedVersion == 0   # still the version the ahead was based on
-    check fc.inFlight == 2
+    # Press k of a burst sends basedOn + k - 1: the version the first press
+    # leaves, so the second is current when it arrives and lands on `b`.
+    check p2.post.expectedVersion == 1
+    check fc.press(three, pdNext).post.expectedVersion == 2
+    check fc.inFlight == 3
 
   test "Prev returns along the items visited, from what the cursor holds":
     discard fc.press(three, pdNext)      # a
@@ -211,8 +221,29 @@ suite "FastCursor: a press never waits on the server":
     let back = fc.press(three, pdPrev)
     check back.switched
     check back.target == r("a")
-    # And Next from `a` is the top excluding `a`, worked out from the order held.
-    check fc.press(three, pdNext).target == r("b")
+    # After Prev, Next holds no target until the server answers: which items
+    # the lap has visited is the server's, so a Next now waits.
+    let after = fc.press(three, pdNext)
+    check after.pending
+    check not after.switched
+    check fc.onScreen == r("a")
+
+  test "once every post is answered, the next press sends the server's version":
+    discard fc.press(three, pdNext)       # a, sent at 0
+    discard fc.press(three, pdNext)       # b, sent at 1
+    discard fc.reconcileAnswer(CursorAnswer(hasItem: true, item: InboxItem(id: "a"),
+      cursorVersion: 1, ahead: ahead(refs("b", "c"), refs("c"), 1)))
+    discard fc.reconcileAnswer(CursorAnswer(hasItem: true, item: InboxItem(id: "b"),
+      cursorVersion: 2, ahead: ahead(refs("c", "a"), refs("a", "c"), 2)))
+    check fc.inFlight == 0
+    let p = fc.press(three, pdNext)
+    check p.target == r("c")
+    check p.post.expectedVersion == 2
+
+  test "a front-end that holds no version sends none":
+    var lone = newFastCursor()
+    check lone.press(three, pdNext).post.expectedVersion == -1
+    check lone.press(three, pdNext).post.expectedVersion == -1
 
   test "Prev at the first item wraps to the last":
     let wrapped = fc.press(three, pdPrev)
