@@ -96,6 +96,7 @@ type
     # scope; a data source fills them from what it knows besides (the
     # workspace path the server lists, the front-end that started the session,
     # a capture's label table). Empty when unknown.
+    description*: string   ## the one-line label the operator gave the launch
     name*: string          ## the session's own name (a window or tab title)
     workspaceName*: string ## the workspace or checkout it works in
     initiative*: string    ## the campaign or plan it belongs to
@@ -325,6 +326,7 @@ proc fleetSessionFromJson*(node: JsonNode): FleetSession =
     priority: node.str("priority"),
     executorId: task.child("labels").str("agentHarbor.executorId"),
     originFrontEnd: node.str("origin_front_end"),
+    description: node.str("description"),
   )
   let plan = node.child("plan")
   if not plan.isNil:

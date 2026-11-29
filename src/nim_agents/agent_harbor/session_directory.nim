@@ -78,6 +78,8 @@ type
     lsBranch = "branch"
     lsWorkspace = "workspace"
     lsId = "id"
+    lsDescription = "description"
+    lsRepository = "repository"
 
   SessionPolicy* = object
     status*: EffectiveStatusPolicy
@@ -102,7 +104,12 @@ type
     indexes*: seq[int]
 
 const
-  DefaultLabelSources* = @[lsPrompt, lsName, lsBranch, lsWorkspace, lsId]
+  DefaultLabelSources* = @[lsPrompt, lsDescription, lsName, lsRepository,
+                           lsWorkspace, lsId]
+    ## CTF-M3 slice 3d: a session whose prompt is withheld is called by what
+    ## a person gave it (its description, its name), then by where it works
+    ## (its repository and branch, its workspace), and only when nothing is
+    ## known by its machine and short id, never by a bare id.
 
 proc defaultSessionPolicy*(): SessionPolicy =
   ## The AH WebUI's choices: every wait reads "needs input", attention first.
@@ -197,13 +204,24 @@ proc waitKindWord*(session: FleetSession): string =
 proc shortIdOf*(id: string): string =
   if id.len > 8: id[0 ..< 8] else: id
 
+proc repositoryNameOf*(repoUrl: string): string =
+  ## A repository's name from its URL: the last path segment, without `.git`
+  ## (`https://github.com/acme/orbit.git` and `git@github.com:acme/orbit`
+  ## both read `orbit`); "" for none.
+  var url = repoUrl.strip.strip(leading = false, chars = {'/'})
+  if url.endsWith(".git"): url = url[0 ..< ^4]
+  let at = max(url.rfind('/'), url.rfind(':'))
+  if at >= 0: url[at + 1 .. ^1] else: url
+
 proc titleOf*(session: FleetSession;
               sources: openArray[LabelSource] = DefaultLabelSources):
     tuple[text: string, source: LabelSource] =
   ## What a session is called, from the first of `sources` that has a value:
   ## the prompt's first line; when the prompt is withheld or empty, what a
-  ## person calls the session -- its name, branch, workspace; and only when
-  ## nothing is known, `Session <short id>`. Every session gets a title.
+  ## person calls the session -- its description's first line, its name --
+  ## then where it works -- `<repository> · <branch>` (or whichever of the two
+  ## is known), its workspace; and only when nothing is known, `<host> · <short
+  ## id>` (`Session <short id>` with no host). Every session gets a title.
   for source in sources:
     case source
     of lsPrompt:
@@ -216,8 +234,19 @@ proc titleOf*(session: FleetSession;
     of lsWorkspace:
       if session.workspaceName.strip.len > 0:
         return (session.workspaceName.strip, lsWorkspace)
+    of lsDescription:
+      if session.description.strip.len > 0:
+        return (session.description.strip.splitLines()[0].strip, lsDescription)
+    of lsRepository:
+      let repo = repositoryNameOf(session.repoUrl)
+      let branch = session.branch.strip
+      if repo.len > 0 and branch.len > 0: return (repo & " · " & branch, lsRepository)
+      if repo.len > 0: return (repo, lsRepository)
+      if branch.len > 0: return (branch, lsRepository)
     of lsId:
       break
+  if session.host.strip.len > 0:
+    return (session.host.strip & " · " & shortIdOf(session.id), lsId)
   ("Session " & shortIdOf(session.id), lsId)
 
 proc originLabel*(origin: string): string =

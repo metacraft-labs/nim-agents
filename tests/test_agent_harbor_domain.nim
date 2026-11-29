@@ -115,19 +115,45 @@ suite "effective status":
 
 suite "labels":
   test "a withheld prompt falls back to what a person calls the session":
-    var session = FleetSession(id: "0123456789abcdef", promptWithheld: true)
-    check session.titleOf == ("Session 01234567", lsId)
-    session.workspaceName = "orbit-ws-2"
-    check session.titleOf == ("orbit-ws-2", lsWorkspace)
-    session.branch = "fix/step-count"
-    check session.titleOf == ("fix/step-count", lsBranch)
-    session.name = "propagator"
-    check session.titleOf == ("propagator", lsName)
+    var session = FleetSession(id: "0123456789abcdef", promptWithheld: true,
+                               workspaceName: "orbit-ws-2",
+                               branch: "fix/step-count")
     session.prompt = "Fix the step counter\nand its tests"
     check session.titleOf == ("Fix the step counter", lsPrompt)
     # The sources are a policy: a front-end may prefer the branch.
     check session.titleOf([lsBranch, lsPrompt]) == ("fix/step-count", lsBranch)
     check session.titleOf([lsId]) == ("Session 01234567", lsId)
+
+  test "the label chain: prompt, description, name, repository and branch, workspace, then host and id":
+    # CTF-M3 slice 3d: a session whose prompt is withheld (181 of the newest
+    # 200 on a local daemon carried only `workspace.host`, 2026-11-27) never
+    # shows a bare id.
+    var session = FleetSession(id: "0123456789abcdef", promptWithheld: true)
+    check session.titleOf == ("Session 01234567", lsId)
+    session.host = "xps-nixos"
+    check session.titleOf == ("xps-nixos · 01234567", lsId)
+    session.workspaceName = "orbit-ws-2"
+    check session.titleOf == ("orbit-ws-2", lsWorkspace)
+    session.branch = "fix/step-count"
+    check session.titleOf == ("fix/step-count", lsRepository)
+    session.repoUrl = "https://github.com/acme/orbit.git"
+    check session.titleOf == ("orbit · fix/step-count", lsRepository)
+    session.branch = ""
+    check session.titleOf == ("orbit", lsRepository)
+    session.branch = "fix/step-count"
+    session.name = "propagator"
+    check session.titleOf == ("propagator", lsName)
+    session.description = "  Propagate the step count\nto the summary  "
+    check session.titleOf == ("Propagate the step count", lsDescription)
+    session.prompt = "Fix the step counter"
+    check session.titleOf == ("Fix the step counter", lsPrompt)
+
+  test "a session's description comes from the listing":
+    let session = fleetSessionFromJson(parseJson("""{"id": "s1",
+      "status": "running", "description": "Nightly flake hunt",
+      "workspace": {"host": "xps-nixos"}, "withheld": ["prompt"]}"""))
+    check session.description == "Nightly flake hunt"
+    check session.titleOf == ("Nightly flake hunt", lsDescription)
 
   test "front-end ids read as names, unknown ones as they are":
     check originLabel("cli") == "CLI"
