@@ -163,8 +163,10 @@ proc parseRange(text: string): tuple[start, count: int] =
   except ValueError:
     (0, 0)
 
-proc parseHunkHeader(line: string; hunk: var DiffHunk): bool =
-  ## `@@ -a,b +c,d @@ section`; false for anything else.
+proc parseHunkHeader*(line: string; hunk: var DiffHunk): bool =
+  ## `@@ -a,b +c,d @@ section` into `hunk`'s starts, counts and section
+  ## (its `origin` and `lines` are left empty); false for anything else.
+  ## `diff_walk` reads its line numbers through it too.
   if not line.startsWith("@@ -"): return false
   let close = line.find(" @@", 4)
   if close < 0: return false
