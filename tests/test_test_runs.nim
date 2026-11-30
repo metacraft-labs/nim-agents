@@ -569,3 +569,23 @@ suite "a platform run that ends without reaching a test":
     check run.statuses(Linux) == @["passed", "queued", "queued", "failed"]
     check not run.cell(platformKey(Linux), Tests[1]).unreached
     check run.isActive
+
+suite "a test run's events, resent":
+  # A stream that resends events after a reconnect must not apply one twice:
+  # the run keeps the ids it applied and ignores an event it has seen.
+  let plat = TestPlatform(features: @["arch.x86_64", "os.linux"])
+  proc output(id: string): TestRunEvent =
+    TestRunEvent(kind: tekOutput, eventId: id, testRunId: "run-1",
+                 platform: plat.features, testId: "t/a", stream: "stdout", text: "line " & id)
+
+  test "an output event delivered twice appends one line":
+    var s = initTestRunState("run-1", ["t/a"], [plat])
+    discard s.applyTestRunEvent(output("e-7"))
+    discard s.applyTestRunEvent(output("e-7"))
+    check s.cell(platformKey(plat), "t/a").output.len == 1
+
+  test "control: two distinct output events append two lines":
+    var s = initTestRunState("run-1", ["t/a"], [plat])
+    discard s.applyTestRunEvent(output("e-7"))
+    discard s.applyTestRunEvent(output("e-8"))
+    check s.cell(platformKey(plat), "t/a").output.len == 2
