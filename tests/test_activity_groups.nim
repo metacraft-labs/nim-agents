@@ -795,3 +795,24 @@ suite "orchestration events the server sends with no description":
       if item.line.strip.len == 0: inc empty
     check fold.items.len > 0
     check empty == 0
+
+suite "a command trace's environment":
+  # A variable's value is shown only for a name on a short list that holds
+  # no credential; every other value reads `[private]` from the moment the
+  # trace is parsed, so no view or copy action sees it. A deny-list of name
+  # fragments cannot know every credential's name.
+  test "a credential whose name holds no deny-listed fragment is private":
+    let trace = commandTraceFromJson(%*{"processes": [{"pid": 1, "argv": ["deploy"]}],
+      "env": {"API_KEY": "k-123", "GITHUB_PAT": "ghp_abc", "AWS_ACCESS_KEY_ID": "AKIA0",
+              "OPENAI_API_KEY": "sk-1"}})
+    for v in trace.env:
+      checkpoint v.name & " = " & v.value
+      check v.value == "[private]"
+
+  test "control: a listed name keeps its value, a token stays private":
+    let trace = commandTraceFromJson(%*{"processes": [{"pid": 1, "argv": ["deploy"]}],
+      "env": {"PATH": "/usr/bin", "UPLOAD_API_TOKEN": "t-1"}})
+    check trace.env.len == 2
+    for v in trace.env:
+      if v.name == "PATH": check v.value == "/usr/bin"
+      else: check v.value == "[private]"
