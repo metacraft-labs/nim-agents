@@ -158,8 +158,10 @@ suite "items: kinds and one line each":
                           "lines_removed": 1}).text == "Edited a.py +2 " & Minus & "1"
     check activityLine(%*{"type": "file_edit", "file_path": "a.py",
                           "status": "deleted"}).text == "Deleted a.py"
-    # Unchanged: a type with no words of its own still reads as its type.
-    check activityLine(%*{"type": "context_files"}).text == "context files"
+    # A type with no words of its own (one the server has not sent before)
+    # still reads as its type.
+    check activityLine(%*{"type": "invented_future_event"}).text ==
+      "invented future event"
 
   test "a live status is no line; an ending is":
     let fold = foldOf([status(1, "queued"), status(2, "running"),

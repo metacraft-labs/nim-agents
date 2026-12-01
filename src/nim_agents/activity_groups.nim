@@ -106,7 +106,7 @@ import std/[json, options, sets, strutils, tables]
 # `agent_events`).
 import nim_agent_harbor/types
 import ./[agent_events, activity, activity_presentation]
-import ./agent_harbor/activity_words
+import ./agent_harbor/[activity_words, session_event_types]
 
 export options, activity, activity_presentation, activity_words
 
@@ -779,6 +779,10 @@ proc apply*(fold: var TimelineFold; event: AgentEvent): TimelineChange =
     if identity in fold.seen: return
     fold.seen.incl identity
   if event.isLiveStatusEvent: return
+  # Metadata (link spans, LLM traffic chunks, a usage record's timing, a
+  # commit's patch id and message digest) is no line of its own
+  # (`session_event_types.sepMetadata`).
+  if showsNoLine(event.sourceType): return
   if event.sourceType == AwaitingKindEvent:
     fold.refineWait(event, result)
     result.changed = result.updated.len > 0

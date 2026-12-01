@@ -185,6 +185,175 @@ proc spendLimitWords(node: JsonNode): string =
     (if window.len > 0: " " & window else: "") & " limit" &
     (if scope.len > 0: " (" & scope & ")" else: "")
 
+proc words(value: string): string =
+  ## A wire enum value as words (`git_worktree` → `git worktree`).
+  value.replace('_', ' ')
+
+proc inParens(parts: openArray[string]): string =
+  ## " (a, b)" from the non-empty parts, or "" when there are none.
+  var kept: seq[string]
+  for part in parts:
+    if part.len > 0: kept.add part
+  if kept.len > 0: " (" & kept.join(", ") & ")" else: ""
+
+proc secondsWords(ms: int64): string =
+  ## A duration in milliseconds as seconds, one decimal (`4.2 s`).
+  let tenths = (ms + 50) div 100
+  $(tenths div 10) & "." & $(tenths mod 10) & " s"
+
+proc sessionLifeLine(node: JsonNode; eventType: string):
+    tuple[text, level: string] =
+  ## The line of an event about the session's life rather than its work:
+  ## its workspace and context, its participants and priority, its
+  ## accounts, rate limits and LLM traffic, what it produced (commits, pull
+  ## requests), and its fleet. "" for a type with no words here.
+  ##
+  ## Built from structured fields only. Never part of a line: an account's
+  ## name, a participant's display name, injected or captured text, a
+  ## reason written in words, a fingerprint, or an error message.
+  case eventType
+  of "workspace":
+    let status = node.fieldStr("status")
+    result.text = "Workspace " & (if status.len > 0: words(status) else: "updated") &
+      inParens([words(node.fieldStr("working_copy_mode"))])
+    if status == "error": result.level = "error"
+  of "context_files":
+    let kind = node.fieldStr("kind")
+    let changed = node.fieldChild("files")
+    let count = if not changed.isNil and changed.kind == JArray: changed.len
+                else: 0
+    let total = node.fieldNum("totalCount")
+    result.text =
+      case kind
+      of "added", "removed":
+        "Context: " & $count & " file" & (if count == 1: "" else: "s") & " " &
+          kind & " (" & $total & " in context)"
+      else: "Context: " & $total & " files"
+  of "session_started":
+    result.text = "Session started" & inParens([node.fieldStr("associatedProvider")])
+  of "session_leadership_migrated":
+    result.text = "Session leader moved to another executor" &
+      inParens([node.fieldStr("targetOs")])
+  of "participant":
+    result.text = "Participant " &
+      (let t = node.fieldStr("transition"); if t.len > 0: words(t) else: "changed") &
+      inParens([words(node.fieldStr("kind"))])
+  of "context_injection":
+    result.text = "Context injected" & inParens([words(node.fieldStr("tag"))])
+  of "session_activity_observation":
+    result.text = "Observation" &
+      (let n = node.fieldStr("name"); if n.len > 0: ": " & n else: "")
+  of "priority_changed":
+    let before = node.fieldStr("from")
+    let after = node.fieldStr("to")
+    result.text = "Priority " &
+      (if before.len > 0: before & " \xE2\x86\x92 " & after else: "set to " & after)
+  of "proxy_credential_rotated":
+    let status = node.fieldNum("triggerStatus")
+    result.text = "Credentials rotated" &
+      inParens([node.fieldStr("provider"),
+                (if status > 0: "after " & $status else: "")])
+  of "proxy_rate_limit_absorbed":
+    let attempts = node.fieldNum("attempts")
+    result.text = "Rate limit absorbed: " & $attempts & " retr" &
+      (if attempts == 1: "y" else: "ies") & ", " &
+      secondsWords(node.fieldNum("cumulativeWaitMs"))
+  of "dispatcher_restarted":
+    result.text = "Dispatcher restarted (#" & $node.fieldNum("restartSeq") & ")"
+  of "session_waiting_for_rate_limit_reset":
+    result.text = "Waiting for a rate limit to reset" &
+      inParens([node.fieldStr("provider"),
+                (let w = node.fieldStr("limitWindow"); if w.len > 0: w & " window" else: ""),
+                $node.fieldNum("waitSeconds") & " s"])
+    result.level = "warn"
+  of "session_rate_limit_wait_completed":
+    result.text = "Rate limit wait ended" &
+      inParens([words(node.fieldStr("outcome"))])
+  of "session_account_switched":
+    result.text = "Switched to another account" &
+      inParens([node.fieldStr("provider")])
+  of "llm_traffic_cap_reached":
+    result.text = "LLM traffic capture stopped at " &
+      $node.fieldNum("capturedBytes") & " of " & $node.fieldNum("maxBytes") &
+      " bytes"
+    result.level = "warn"
+  of "proxy_silence":
+    let state = node.fieldStr("state")
+    let class = words(node.fieldStr("class"))
+    if state == "closed":
+      result.text = "Silence ended" & inParens([class])
+    else:
+      result.text = "Silent for " & secondsWords(node.fieldNum("silentMs")) &
+        inParens([class])
+      result.level = "warn"
+  of "investigation_verdict":
+    result.text = "Investigation verdict: " &
+      (let v = node.fieldStr("verdict"); if v.len > 0: words(v) else: "none")
+  of "agent_cache_report":
+    result.text = "Prompt cache " &
+      (if node.fieldFlag("warm"): "warm" else: "cold")
+  of "llm_usage":
+    result.text = "Model usage" &
+      inParens([node.fieldStr("model"), node.fieldStr("role")])
+  of "agent_session_report":
+    let cost = node.fieldChild("totalCostMicroUsd")
+    result.text = "Agent session report" &
+      inParens([node.fieldStr("agent"),
+                (if cost.isNil or cost.kind != JInt: ""
+                 else: amountWords("usd", node.fieldNum("totalCostMicroUsd")) & " so far")])
+  of "prevented_halts":
+    result.text = "Prevented halts: " & $node.fieldNum("count")
+  of "session_git_commit_attributed":
+    let sha = node.fieldStr("commit_sha")
+    result.text = "Commit " & (if sha.len > 7: sha[0 ..< 7] else: sha) &
+      " +" & $node.fieldNum("lines_added") & " \xE2\x88\x92" &
+      $node.fieldNum("lines_removed")
+  of "session_pull_request_attributed":
+    result.text = "Pull request #" & $node.fieldNum("pr_number") & " " &
+      (let st = node.fieldStr("state"); if st.len > 0: st else: "touched") &
+      inParens([node.fieldStr("forge_kind")])
+  of "session_pull_request_merge_observed":
+    result.text = "Pull request #" & $node.fieldNum("pr_number") &
+      " seen merged" & inParens([words(node.fieldStr("evidence"))])
+  of "session_pull_request_base_branch":
+    let base = node.fieldStr("base_branch")
+    result.text = "Pull request #" & $node.fieldNum("pr_number") &
+      (if base.len > 0: " targets " & base else: " base branch")
+  of "session_repo_inventory_sample":
+    result.text = "Repository size: " & $node.fieldNum("tracked_code_loc") &
+      " lines of code, " & $node.fieldNum("tracked_doc_loc") & " of docs"
+  of "session_deep_research_completed":
+    result.text = "Deep research completed" &
+      inParens([words(node.fieldStr("provider"))])
+  of "fleet_fence":
+    let kind = node.fieldStr("kind")
+    let duration = node.fieldChild("durationMs")
+    result.text = "Fleet sync " &
+      (case kind
+       of "fence_start": "started"
+       of "fence_complete": "completed"
+       of "fence_timeout": "timed out"
+       of "fence_failed": "failed"
+       else: words(kind)) &
+      (if duration.isNil or duration.kind != JInt: ""
+       else: " in " & secondsWords(node.fieldNum("durationMs")))
+    if kind in ["fence_timeout", "fence_failed"]: result.level = "error"
+  of "fleet_host":
+    let kind = node.fieldStr("kind")
+    let host = node.fieldStr("host")
+    result.text = "Fleet host " & (if host.len > 0: host & " " else: "") &
+      (case kind
+       of "host_started": "started"
+       of "host_progress": "output"
+       of "host_complete": "finished"
+       of "host_failed": "failed"
+       else: words(kind))
+    let exit = node.fieldChild("exitCode")
+    if not exit.isNil and exit.kind == JInt:
+      result.text.add " (exit " & $node.fieldNum("exitCode") & ")"
+    if kind == "host_failed": result.level = "error"
+  else: discard
+
 proc activityLine*(node: JsonNode): ActivityLine =
   ## The line for one session event (its wire JSON).
   let eventType = node.fieldStr("type")
@@ -349,7 +518,9 @@ proc activityLine*(node: JsonNode): ActivityLine =
       (if parts.len > 0: " (" & parts.join("; ") & ")" else: "")
   else:
     result.kind = fakOther
-    result.text = eventType.replace('_', ' ')
+    let line = sessionLifeLine(node, eventType)
+    result.text = if line.text.len > 0: line.text else: eventType.replace('_', ' ')
+    if line.level.len > 0: result.level = line.level
 
 # ---------------------------------------------------------------------------
 # What a waiting session asks of the operator

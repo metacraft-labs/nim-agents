@@ -16,6 +16,11 @@
 ## - `sepGenericRow`: a deliberate choice, not an oversight. The timeline
 ##   shows one line naming the type (`activityLine`'s fallback: the wire type
 ##   with `_` as spaces), and the event's fields stay in its details.
+## - `sepMetadata`: no line. It carries data that other lines or views
+##   use, and one row per event would only be noise: link spans (the links
+##   of a message), LLM traffic chunks (captured bodies, shown by a traffic
+##   view), a usage record's timing, and a commit's patch id and message
+##   digest (which refine the commit's own line).
 ## - `sepRefinesWait`: no line of its own. It refines the wait
 ##   (`session_awaiting_input`) it follows, with the same `request`, in
 ##   place (`activity_groups`, "Waits").
@@ -49,6 +54,7 @@ type
     sepOwnLine = "own-line"       ## `activityLine` has words for it
     sepGenericRow = "generic-row" ## shown by its type, deliberately
     sepRefinesWait = "refines-wait" ## refines the wait it follows
+    sepMetadata = "metadata"     ## carries data other lines use; no line
 
   SessionEventType* = object
     wire*: string ## the event's `type` on the wire
@@ -76,61 +82,61 @@ const SessionEventTypes* = [
   ev("user_input", segActivity, sepOwnLine),
   ev("plan", segActivity, sepOwnLine),
   ev("turn_complete", segActivity, sepOwnLine),
-  ev("workspace", segActivity, sepGenericRow),
+  ev("workspace", segActivity, sepOwnLine),
   ev("sub_agent", segActivity, sepOwnLine),
   ev("delegation", segActivity, sepOwnLine),
   ev("orchestration", segActivity, sepOwnLine),
   ev("llm_request", segActivity, sepOwnLine),
-  ev("context_files", segActivity, sepGenericRow),
-  ev("link_spans", segActivity, sepGenericRow),
+  ev("context_files", segActivity, sepOwnLine),
+  ev("link_spans", segActivity, sepMetadata),
   # Lifecycle
-  ev("session_started", segLifecycle, sepGenericRow),
+  ev("session_started", segLifecycle, sepOwnLine),
   ev("session_awaiting_input", segLifecycle, sepOwnLine, seaPrompt),
   ev("session_awaiting_input_kind", segLifecycle, sepRefinesWait),
   ev("session_resumed", segLifecycle, sepOwnLine),
   ev("session_ended", segLifecycle, sepOwnLine),
-  ev("session_leadership_migrated", segLifecycle, sepGenericRow),
-  ev("participant", segLifecycle, sepGenericRow),
-  ev("context_injection", segLifecycle, sepGenericRow),
-  ev("session_activity_observation", segLifecycle, sepGenericRow),
-  ev("priority_changed", segLifecycle, sepGenericRow),
+  ev("session_leadership_migrated", segLifecycle, sepOwnLine),
+  ev("participant", segLifecycle, sepOwnLine),
+  ev("context_injection", segLifecycle, sepOwnLine),
+  ev("session_activity_observation", segLifecycle, sepOwnLine),
+  ev("priority_changed", segLifecycle, sepOwnLine),
   # Blocking waits
   ev("agent_question", segBlockingWait, sepOwnLine, seaFeedbackRespond),
   ev("login_required", segBlockingWait, sepOwnLine, seaDeliver),
   ev("approval_required", segBlockingWait, sepOwnLine, seaDeliver),
   # Accounts, rate limits and LLM traffic
-  ev("proxy_credential_rotated", segAccounts, sepGenericRow),
-  ev("proxy_rate_limit_absorbed", segAccounts, sepGenericRow),
-  ev("dispatcher_restarted", segAccounts, sepGenericRow),
+  ev("proxy_credential_rotated", segAccounts, sepOwnLine),
+  ev("proxy_rate_limit_absorbed", segAccounts, sepOwnLine),
+  ev("dispatcher_restarted", segAccounts, sepOwnLine),
   ev("anti_halting_resume_confirmed", segAccounts, sepOwnLine),
-  ev("session_waiting_for_rate_limit_reset", segAccounts, sepGenericRow),
-  ev("session_rate_limit_wait_completed", segAccounts, sepGenericRow),
-  ev("session_account_switched", segAccounts, sepGenericRow),
-  ev("llm_traffic", segAccounts, sepGenericRow),
-  ev("llm_traffic_cap_reached", segAccounts, sepGenericRow),
-  ev("proxy_silence", segAccounts, sepGenericRow),
-  ev("investigation_verdict", segAccounts, sepGenericRow),
-  ev("agent_cache_report", segAccounts, sepGenericRow),
-  ev("llm_usage", segAccounts, sepGenericRow),
-  ev("agent_session_report", segAccounts, sepGenericRow),
-  ev("llm_usage_timing", segAccounts, sepGenericRow),
-  ev("prevented_halts", segAccounts, sepGenericRow),
+  ev("session_waiting_for_rate_limit_reset", segAccounts, sepOwnLine),
+  ev("session_rate_limit_wait_completed", segAccounts, sepOwnLine),
+  ev("session_account_switched", segAccounts, sepOwnLine),
+  ev("llm_traffic", segAccounts, sepMetadata),
+  ev("llm_traffic_cap_reached", segAccounts, sepOwnLine),
+  ev("proxy_silence", segAccounts, sepOwnLine),
+  ev("investigation_verdict", segAccounts, sepOwnLine),
+  ev("agent_cache_report", segAccounts, sepOwnLine),
+  ev("llm_usage", segAccounts, sepOwnLine),
+  ev("agent_session_report", segAccounts, sepOwnLine),
+  ev("llm_usage_timing", segAccounts, sepMetadata),
+  ev("prevented_halts", segAccounts, sepOwnLine),
   # Spend
   ev("spend_warning", segSpend, sepOwnLine),
   ev("budget_circuit_breaker_tripped", segSpend, sepOwnLine, seaApproveBudget),
   ev("budget_override_approved", segSpend, sepOwnLine),
   # Attribution
-  ev("session_git_commit_attributed", segAttribution, sepGenericRow),
-  ev("session_pull_request_attributed", segAttribution, sepGenericRow),
-  ev("session_repo_inventory_sample", segAttribution, sepGenericRow),
-  ev("session_deep_research_completed", segAttribution, sepGenericRow),
-  ev("session_git_commit_patch_id", segAttribution, sepGenericRow),
-  ev("session_git_commit_message_digest", segAttribution, sepGenericRow),
-  ev("session_pull_request_merge_observed", segAttribution, sepGenericRow),
-  ev("session_pull_request_base_branch", segAttribution, sepGenericRow),
+  ev("session_git_commit_attributed", segAttribution, sepOwnLine),
+  ev("session_pull_request_attributed", segAttribution, sepOwnLine),
+  ev("session_repo_inventory_sample", segAttribution, sepOwnLine),
+  ev("session_deep_research_completed", segAttribution, sepOwnLine),
+  ev("session_git_commit_patch_id", segAttribution, sepMetadata),
+  ev("session_git_commit_message_digest", segAttribution, sepMetadata),
+  ev("session_pull_request_merge_observed", segAttribution, sepOwnLine),
+  ev("session_pull_request_base_branch", segAttribution, sepOwnLine),
   # Fleet
-  ev("fleet_fence", segFleet, sepGenericRow),
-  ev("fleet_host", segFleet, sepGenericRow),
+  ev("fleet_fence", segFleet, sepOwnLine),
+  ev("fleet_host", segFleet, sepOwnLine),
 ]
 
 proc sessionEventType*(wire: string; found: var SessionEventType): bool =
@@ -140,6 +146,11 @@ proc sessionEventType*(wire: string; found: var SessionEventType): bool =
       found = entry
       return true
   false
+
+proc showsNoLine*(wire: string): bool =
+  ## Whether an event of type `wire` is metadata, folded into no line.
+  var entry: SessionEventType
+  sessionEventType(wire, entry) and entry.presentation == sepMetadata
 
 proc isSessionEventType*(wire: string): bool =
   var entry: SessionEventType

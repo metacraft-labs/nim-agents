@@ -205,7 +205,7 @@ suite "every type reaches the timeline as a line":
       checkpoint entry.wire
       let items = folded(sampleOf(entry.wire))
       case entry.presentation
-      of sepRefinesWait:
+      of sepRefinesWait, sepMetadata:
         check items.len == 0
       of sepGenericRow, sepOwnLine:
         check items.len == 1
@@ -309,3 +309,145 @@ suite "the turn, the plan and the operator's input":
     check lineOf(%*{"type": "file_edit", "file_path": "src/app.nim",
                     "lines_added": 4, "lines_removed": 2}) ==
       "Edited src/app.nim +4 " & Minus & "2"
+
+suite "the session's life, accounts, attribution and fleet":
+  test "workspace, context and participants":
+    check lineOf(%*{"type": "workspace", "status": "ready",
+                    "working_copy_mode": "git_worktree",
+                    "mount_path": "/work/x"}) ==
+      "Workspace ready (git worktree)"
+    check lineOf(%*{"type": "context_files", "kind": "added", "totalCount": 12,
+                    "files": [{"path": "a.nim"}, {"path": "b.nim"}]}) ==
+      "Context: 2 files added (12 in context)"
+    check lineOf(%*{"type": "context_files", "kind": "snapshot",
+                    "totalCount": 12, "files": []}) == "Context: 12 files"
+    check lineOf(%*{"type": "session_started",
+                    "associatedAccount": "work-account-7",
+                    "associatedProvider": "anthropic"}) ==
+      "Session started (anthropic)"
+    check lineOf(%*{"type": "session_leadership_migrated",
+                    "sourceExecutor": "host-a", "targetExecutor": "host-b",
+                    "targetOs": "macos", "flushedSeq": 41}) ==
+      "Session leader moved to another executor (macos)"
+    check lineOf(%*{"type": "participant", "participant_id": "p-1",
+                    "display_name": "Dana", "kind": "collaborator",
+                    "transition": "joined", "trust": "trusted"}) ==
+      "Participant joined (collaborator)"
+    check lineOf(%*{"type": "context_injection", "tag": "participant_joined",
+                    "text": "Dana joined the session"}) ==
+      "Context injected (participant joined)"
+    check lineOf(%*{"type": "session_activity_observation",
+                    "name": "session.restart.capture", "payload": "{}"}) ==
+      "Observation: session.restart.capture"
+    check lineOf(%*{"type": "priority_changed", "from": "normal",
+                    "to": "urgent", "by": "user"}) ==
+      "Priority normal \xE2\x86\x92 urgent"
+
+  test "accounts, rate limits and LLM traffic, without account names":
+    check lineOf(%*{"type": "proxy_credential_rotated", "provider": "anthropic",
+                    "triggerStatus": 429, "accountRotatedTo": "acct-9",
+                    "upstreamRequestId": "r"}) ==
+      "Credentials rotated (anthropic, after 429)"
+    check lineOf(%*{"type": "proxy_rate_limit_absorbed", "attempts": 3,
+                    "cumulativeWaitMs": 4200, "upstreamRequestId": "r"}) ==
+      "Rate limit absorbed: 3 retries, 4.2 s"
+    check lineOf(%*{"type": "dispatcher_restarted", "campaignId": "c",
+                    "restartSeq": 2}) == "Dispatcher restarted (#2)"
+    check lineOf(%*{"type": "session_waiting_for_rate_limit_reset",
+                    "account": "acct-9", "mode": "park_dormant",
+                    "provider": "openai", "limitWindow": "5h",
+                    "resetAtMs": 1, "waitSeconds": 1800}) ==
+      "Waiting for a rate limit to reset (openai, 5h window, 1800 s)"
+    check lineOf(%*{"type": "session_rate_limit_wait_completed",
+                    "account": "acct-9", "outcome": "resumed_same_account"}) ==
+      "Rate limit wait ended (resumed same account)"
+    check lineOf(%*{"type": "session_account_switched", "fromAccount": "a",
+                    "toAccount": "b", "provider": "anthropic",
+                    "reason": "the first account hit its weekly limit"}) ==
+      "Switched to another account (anthropic)"
+    check lineOf(%*{"type": "llm_traffic_cap_reached", "capturedBytes": 1048576,
+                    "maxBytes": 1048576, "droppedExchangeId": "x"}) ==
+      "LLM traffic capture stopped at 1048576 of 1048576 bytes"
+    check lineOf(%*{"type": "proxy_silence", "state": "opened",
+                    "class": "awaiting_upstream", "silentMs": 120000,
+                    "detail": "POST messages -> 200", "incidentId": "i",
+                    "exchangeId": "e", "linkedInterventionId": "",
+                    "thresholdMs": 90000}) ==
+      "Silent for 120.0 s (awaiting upstream)"
+    check lineOf(%*{"type": "proxy_silence", "state": "closed",
+                    "class": "awaiting_upstream", "silentMs": 0}) ==
+      "Silence ended (awaiting upstream)"
+    check lineOf(%*{"type": "investigation_verdict", "verdict": "not_a_stall",
+                    "incidentId": "i"}) ==
+      "Investigation verdict: not a stall"
+    check lineOf(%*{"type": "agent_cache_report", "warm": true,
+                    "ttl_secs": 300}) == "Prompt cache warm"
+    check lineOf(%*{"type": "llm_usage", "model": "claude-sonnet",
+                    "role": "subagent", "requestId": "r", "source": "local_proxy",
+                    "account": "acct-9", "estimated": false,
+                    "startedAtMs": 0, "completedAtMs": 1}) ==
+      "Model usage (claude-sonnet, subagent)"
+    check lineOf(%*{"type": "agent_session_report", "agent": "claude",
+                    "nativeSessionId": "n", "totalCostMicroUsd": 420000}) ==
+      "Agent session report (claude, $0.42 so far)"
+    check lineOf(%*{"type": "prevented_halts", "count": 3}) ==
+      "Prevented halts: 3"
+
+  test "what the session produced":
+    check lineOf(%*{"type": "session_git_commit_attributed",
+                    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+                    "lines_added": 10, "lines_removed": 2,
+                    "repo_fingerprint": "f", "project_fingerprint": "f"}) ==
+      "Commit 0123456 +10 " & Minus & "2"
+    check lineOf(%*{"type": "session_pull_request_attributed", "pr_number": 12,
+                    "state": "opened", "forge_kind": "github"}) ==
+      "Pull request #12 opened (github)"
+    check lineOf(%*{"type": "session_pull_request_merge_observed",
+                    "pr_number": 12, "evidence": "patch_ids",
+                    "forge_kind": "github"}) ==
+      "Pull request #12 seen merged (patch ids)"
+    check lineOf(%*{"type": "session_pull_request_base_branch", "pr_number": 12,
+                    "base_branch": "release/1.2", "forge_kind": "github"}) ==
+      "Pull request #12 targets release/1.2"
+    check lineOf(%*{"type": "session_repo_inventory_sample",
+                    "tracked_code_loc": 12000, "tracked_doc_loc": 3000}) ==
+      "Repository size: 12000 lines of code, 3000 of docs"
+    check lineOf(%*{"type": "session_deep_research_completed",
+                    "provider": "gemini_deep_research", "brief_id": "b"}) ==
+      "Deep research completed (gemini deep research)"
+
+  test "the fleet":
+    check lineOf(%*{"type": "fleet_fence", "kind": "fence_complete",
+                    "fenceId": "f", "durationMs": 1250}) ==
+      "Fleet sync completed in 1.3 s"
+    check lineOf(%*{"type": "fleet_fence", "kind": "fence_timeout",
+                    "fenceId": "f"}) == "Fleet sync timed out"
+    check lineOf(%*{"type": "fleet_host", "kind": "host_failed",
+                    "host": "mac-mini", "os": "macos", "exitCode": 2}) ==
+      "Fleet host mac-mini failed (exit 2)"
+
+  test "metadata is no line":
+    for event in [%*{"type": "link_spans", "source": 0, "spans": []},
+                  %*{"type": "llm_traffic", "body": "{...}", "chunkCount": 1,
+                     "chunkIndex": 0, "exchangeId": "e", "part": "request"},
+                  %*{"type": "llm_usage_timing", "requestId": "r",
+                     "firstUsageAtMs": 5},
+                  %*{"type": "session_git_commit_patch_id", "commit_sha": "c",
+                     "patch_id_sha256": "p"},
+                  %*{"type": "session_git_commit_message_digest",
+                     "commit_sha": "c", "message_digest_sha256": "d"}]:
+      check folded(event).len == 0
+
+  test "no line carries an account, a name, injected text or a reason":
+    for (event, secret) in [
+        (%*{"type": "session_started", "associatedAccount": "work-account-7",
+            "associatedProvider": "anthropic"}, "work-account-7"),
+        (%*{"type": "participant", "display_name": "Dana", "kind": "owner",
+            "transition": "joined"}, "Dana"),
+        (%*{"type": "context_injection", "tag": "preamble",
+            "text": "You are pairing with Dana"}, "pairing"),
+        (%*{"type": "session_account_switched", "toAccount": "acct-b",
+            "reason": "weekly limit"}, "weekly"),
+        (%*{"type": "session_waiting_for_rate_limit_reset",
+            "account": "acct-9", "waitSeconds": 5}, "acct-9")]:
+      check secret notin lineOf(event)
