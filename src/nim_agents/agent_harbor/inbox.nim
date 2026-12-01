@@ -164,6 +164,9 @@ type
     command*: string         ## asSudo
     domain*: string          ## asNetwork
     reason*: string
+    category*: string        ## asRequest: the category a decider must hold
+    summary*: string         ## asRequest: one line saying what will happen
+    status*: string          ## asRequest: `pending`, `completed`, `expired`, …
 
   LoginMode* = enum
     lmLocalDesktop = "local_desktop"  ## a sign-in window opens on this desktop
@@ -619,8 +622,13 @@ proc inboxItemDetailFromJson*(node: JsonNode): InboxItemDetail =
   for a in node.arr("approvals"):
     result.approvals.add ApprovalRequest(
       requestId: a.str("requestId"),
-      scope: if a.str("scope") == "network": asNetwork else: asSudo,
-      command: a.str("command"), domain: a.str("domain"), reason: a.str("reason"))
+      scope: (case a.str("scope")
+               of "network": asNetwork
+               of "request": asRequest
+               else: asSudo),
+      command: a.str("command"), domain: a.str("domain"), reason: a.str("reason"),
+      category: a.str("category"), summary: a.str("summary"),
+      status: a.str("status"))
   let login = node.fieldChild("login")
   if not login.isNil and login.kind == JObject:
     result.login = LoginRequest(requestId: login.str("requestId"),
@@ -662,9 +670,24 @@ proc bannerText*(detail: InboxItemDetail): string =
   else: "Agent is waiting for an answer"
 
 proc approvalSummary*(request: ApprovalRequest): string =
-  ## `<command> in order to: <reason>` / `<domain> in order to: <reason>`.
+  ## `<command> in order to: <reason>` / `<domain> in order to: <reason>`;
+  ## an approval request's own summary.
+  if request.scope == asRequest: return request.summary
   let what = if request.scope == asNetwork: request.domain else: request.command
   if request.reason.len > 0: what & " in order to: " & request.reason else: what
+
+proc decidedInAgentHarbor*(request: ApprovalRequest): bool =
+  ## Whether a person decides it in Agent Harbor's own UI rather than here:
+  ## an agent's approval request needs the person credential (agent-harbor
+  ## APR-AREQ6), which a front-end such as CodeTracer does not hold. Its
+  ## card shows the request and hands off (`approvalHandoffUrl`).
+  request.scope == asRequest
+
+proc approvalHandoffUrl*(sessionId: string): string =
+  ## Where Agent Harbor's own UI shows the session, and so its approval
+  ## requests: agent-harbor `specs/Handling-AH-URL-Scheme.md`
+  ## (`agent-harbor://task/<id>`).
+  "agent-harbor://task/" & sessionId
 
 proc isExpired*(request: FeedbackRequest; nowMs: int64): bool =
   request.expiresAtMs > 0 and nowMs >= request.expiresAtMs

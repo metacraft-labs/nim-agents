@@ -60,6 +60,13 @@ type
     ## What a sudo or network approval asks for; each has its own route.
     asSudo = "sudo"          ## run a command as root
     asNetwork = "network"    ## reach a domain
+    asRequest = "request"
+      ## An agent's approval request (`approval_required`): a step outside
+      ## Agent Harbor (a message, an offer, a payment) under a category. A
+      ## person decides it in Agent Harbor's own UI, with the person
+      ## credential (agent-harbor APR-AREQ6), so a front-end shows it and
+      ## hands off (`inbox.approvalHandoffUrl`); `operator_action_requests`
+      ## never sends its decision.
 
   ApprovalDecision* = enum
     adApprove = "approve"
@@ -269,8 +276,10 @@ proc routeOf*(action: OperatorAction): tuple[verb, path: string] =
   of oaStopSession: ("POST", "/api/v1/sessions/" & s & "/stop")
   of oaLaunchTask: ("POST", "/api/v1/tasks")
   of oaDecideApproval:
-    # The two approval kinds have their own collections.
-    if action.scope == asNetwork:
+    # The approval kinds have their own collections.
+    if action.scope == asRequest:
+      ("POST", "/api/v1/approval-requests/" & action.requestId & "/decision")
+    elif action.scope == asNetwork:
       ("POST", "/api/v1/sessions/" & s & "/domain-approvals/" & action.requestId & "/decision")
     else:
       ("POST", "/api/v1/sessions/" & s & "/sudo-approvals/" & action.requestId & "/decision")

@@ -108,6 +108,15 @@ suite "operator actions as requests":
     expect HarborError:
       discard client().operatorActionRequest(action)
 
+  test "an approval request is decided in Agent Harbor's own UI, never sent":
+    try:
+      discard client().operatorActionRequest(
+        decideApproval("s1", "12", adApprove, scope = asRequest))
+      fail()
+    except HarborError as error:
+      check "Agent Harbor" in error.msg
+      check "person credential" in error.msg
+
   test "actions this client does not send raise, naming the action":
     for action in [cancelLogin("s1", "l1"),
                    setPriority("s1", "high"),

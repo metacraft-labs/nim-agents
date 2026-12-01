@@ -79,6 +79,10 @@ proc operatorActionRequest*(client: HarborClient;
   of oaMarkViewing:
     client.markViewingRequest(s)
   of oaDecideApproval:
+    if action.scope == asRequest:
+      notSent(action, "an approval request is decided in Agent Harbor's own " &
+        "UI, with the person credential (APR-AREQ6), which this client does " &
+        "not hold")
     let kind = if action.scope == asNetwork: akDomain else: akSudo
     client.decideApprovalRequest(s, action.requestId, kind, action.verdictOf,
       credential = (if kind == akSudo: action.password.reveal else: ""))

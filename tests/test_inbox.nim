@@ -320,6 +320,28 @@ suite "an item's page":
     check d.login.mode == lmLocalDesktop
     check d.login.state == lsCompleted
 
+  test "an Agent Harbor approval request is read apart from sudo and network":
+    # An agent's approval request (`approval_required`, decided on
+    # `/api/v1/approval-requests/{id}/decision`) is not a sudo or a network
+    # approval: it has a category and a summary, and a person decides it in
+    # Agent Harbor's own UI, with the person credential (APR-AREQ6).
+    let d = inboxItemDetailFromJson(parseJson("""{"kind": "permission_gate",
+      "sessionId": "s-9",
+      "approvals": [{"requestId": "12", "scope": "request",
+                     "category": "publication.approve",
+                     "summary": "Send the release note", "status": "pending"}]}"""))
+    check d.approvals.len == 1
+    let a = d.approvals[0]
+    check a.scope == asRequest
+    check a.category == "publication.approve"
+    check a.status == "pending"
+    check a.approvalSummary == "Send the release note"
+    check a.decidedInAgentHarbor
+    check not ApprovalRequest(scope: asSudo).decidedInAgentHarbor
+    check approvalHandoffUrl("s-9") == "agent-harbor://task/s-9"
+    check decideApproval("s-9", "12", adApprove, asRequest).routeOf ==
+      ("POST", "/api/v1/approval-requests/12/decision")
+
   test "a number past every target's int reads as the bound, never as a defect":
     # A wire number such as `1e300` used to be converted with `.int`, which
     # raises a RangeDefect under JS; the reader is lenient and holds it at
