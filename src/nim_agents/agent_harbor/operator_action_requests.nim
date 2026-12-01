@@ -30,7 +30,7 @@
 
 import std/strutils
 import nim_everywhere
-import nim_agent_harbor
+import nim_agent_harbor/[client, session_actions, types]
 import ./operator_actions
 
 proc notSent(action: OperatorAction; why: string) =
