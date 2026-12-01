@@ -27,6 +27,7 @@ build-native:
     nim c {{paths}} tests/test_inbox.nim
     nim c {{paths}} tests/test_inbox_cursor.nim
     nim c {{paths}} tests/test_instruction_composer.nim
+    nim c {{paths}} tests/test_operator_action_requests.nim
     nim c {{paths}} tests/test_result_commands.nim
     nim c {{paths}} tests/test_suggested_actions.nim
     nim c {{paths}} tests/test_prompt_context.nim
@@ -55,6 +56,7 @@ build-js:
     nim js {{paths}} tests/test_inbox.nim
     nim js {{paths}} tests/test_inbox_cursor.nim
     nim js {{paths}} tests/test_instruction_composer.nim
+    nim js {{paths}} tests/test_operator_action_requests.nim
     nim js {{paths}} tests/test_result_commands.nim
     nim js {{paths}} tests/test_suggested_actions.nim
     nim js {{paths}} tests/test_prompt_context.nim
@@ -85,6 +87,7 @@ test-native:
     nim c -r {{paths}} tests/test_activity.nim
     nim c -r {{paths}} tests/test_activity_groups.nim
     nim c -r {{paths}} tests/test_instruction_composer.nim
+    nim c -r {{paths}} tests/test_operator_action_requests.nim
     nim c -r {{paths}} tests/test_result_commands.nim
     nim c -r {{paths}} tests/test_suggested_actions.nim
     nim c -r {{paths}} tests/test_prompt_context.nim
@@ -123,6 +126,7 @@ test-js:
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_activity.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_activity_groups.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_instruction_composer.nim
+    bash tools/nim-js-test-gate.sh {{paths}} tests/test_operator_action_requests.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_result_commands.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_suggested_actions.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_prompt_context.nim
@@ -170,6 +174,7 @@ lint-nim:
     nim check {{paths}} tests/test_test_runs.nim
     nim check {{paths}} tests/test_trace_links.nim
     nim check {{paths}} tests/test_instruction_composer.nim
+    nim check {{paths}} tests/test_operator_action_requests.nim
     nim check {{paths}} tests/test_result_commands.nim
     nim check {{paths}} tests/test_suggested_actions.nim
     nim check {{paths}} tests/test_prompt_context.nim
