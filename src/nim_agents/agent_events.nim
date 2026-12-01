@@ -187,6 +187,10 @@ proc harborEventToAgentEvent*(sessionId: string;
     of "participant": @["kind", "display_name", "transition"]
     of "context_injection": @["tag"]
     of "login_required": @["provider", "request"]
+    # The summary says what the step would do. It is the session's own
+    # content: it reaches a session's expanded details through these
+    # fields, never a line (`activity_words`), which a fleet row shows.
+    of "approval_required": @["category", "summary", "request"]
     of "context_files": @["kind", "totalCount"]
     else: newSeq[string]()
   for key in fields:

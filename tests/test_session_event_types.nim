@@ -451,3 +451,19 @@ suite "the session's life, accounts, attribution and fleet":
         (%*{"type": "session_waiting_for_rate_limit_reset",
             "account": "acct-9", "waitSeconds": 5}, "acct-9")]:
       check secret notin lineOf(event)
+
+suite "an approval's summary is in the session's own details":
+  test "the expanded approval shows its category and what it would do":
+    var fold = initTimelineFold()
+    discard fold.applyJson(Session, at(%*{"type": "approval_required",
+      "request": "appr-7", "category": "publication.approve",
+      "summary": "Publish release 2.0 to the public registry"}))
+    check fold.items.len == 1
+    let item = fold.items[0]
+    # The line, which a fleet row shows too, names the category only.
+    check item.line == "Approval required (publication.approve)"
+    let detail = fold.detailOf(item.id)
+    var facts: seq[(string, string)]
+    for fact in detail.facts: facts.add (fact.label, fact.value)
+    check ("Category", "publication.approve") in facts
+    check ("If approved", "Publish release 2.0 to the public registry") in facts

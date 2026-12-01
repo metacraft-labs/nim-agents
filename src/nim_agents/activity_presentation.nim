@@ -69,6 +69,8 @@ proc activityPresentation*(entry: ActivityEntry): ActivityPresentation =
         of "start_line": "From line"
         of "end_line": "To line"
         of "request": "Request"
+        of "category": "Category"
+        of "summary": "If approved"
         of "kind": "Event"
         of "display_name": "Participant"
         of "transition": "Presence"
