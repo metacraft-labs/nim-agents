@@ -197,6 +197,10 @@ const agentsTestSpecs: seq[AgentsTestSpec] = @[
   AgentsTestSpec(source: "tests/test_activity_modules_are_transport_free.nim",
     binary: "build/test-bin/test_activity_modules_are_transport_free",
     serial: false),
+  # Native only: it reads Agent Harbor's OpenAPI document from the agent-harbor
+  # checkout (or `$AGENT_HARBOR_OPENAPI_JSON`) and fails when it cannot.
+  AgentsTestSpec(source: "tests/test_session_event_types.nim",
+    binary: "build/test-bin/test_session_event_types", serial: false),
   AgentsTestSpec(source: "tests/test_review_record.nim",
     binary: "build/test-bin/test_review_record", serial: false),
   AgentsTestSpec(source: "tests/test_change_diff.nim",

@@ -50,7 +50,10 @@ proc informationRank*(event: FleetActivity): int =
     if event.level == "error": 9
     elif event.level == "warn": 7
     else: 6
-  of fakQuestion: 8
+  of fakQuestion, fakApproval, fakLogin, fakBudgetStop: 8
+  of fakSpend:
+    if event.level == "warn": 7 else: 5
+  of fakTurnComplete: 2
   of fakToolResult:
     if event.level == "error": 8 else: 4
   of fakToolUse, fakFileEdit, fakPlan: 6

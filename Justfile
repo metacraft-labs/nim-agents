@@ -117,6 +117,7 @@ test-native:
     nim c -r {{paths}} tests/test_inject_prompt_client.nim
     nim c -r {{paths}} tests/test_nimcache_is_worktree_local.nim
     nim c -r {{paths}} tests/test_activity_modules_are_transport_free.nim
+    nim c -r {{paths}} tests/test_session_event_types.nim
 
 test-js:
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_activity.nim

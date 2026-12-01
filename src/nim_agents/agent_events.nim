@@ -117,7 +117,12 @@ proc lineFromRaw(raw: JsonNode): int =
   raw{"line"}.wireInt(raw{"line_start"}.wireInt(raw{"start_line"}.wireInt(0)))
 
 proc jsonArrayStrings(node: JsonNode; field: string): seq[string] =
-  for entry in node{field}.items:
+  ## The `content` (or the string itself) of each entry of the array `field`;
+  ## none when `field` is absent or not an array (a `plan` event with no
+  ## `entries` is still a plan, and must not take the projection down).
+  let entries = node{field}
+  if entries.isNil or entries.kind != JArray: return
+  for entry in entries.items:
     result.add entry{"content"}.getStr(entry.getStr(""))
 
 proc progressFromRaw(raw: JsonNode): tuple[done: int; total: int] =

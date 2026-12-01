@@ -387,7 +387,11 @@ proc itemKindOf*(event: AgentEvent; policies: TimelinePolicies): TimelineItemKin
   of "plan": return tikPlan
   of "llm_request": return tikModel
   of "sub_agent", "delegation", "orchestration": return tikHarness
-  of "agent_question", "login_required": return tikQuestion
+  of "agent_question", "login_required", "approval_required",
+     "budget_circuit_breaker_tripped":
+    # The blocking waits: the session stops until the operator answers,
+    # signs in, approves the step or raises the budget.
+    return tikQuestion
   of "session_awaiting_input":
     var request = ""
     for field in event.presentationFields:

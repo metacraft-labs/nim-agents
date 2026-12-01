@@ -35,6 +35,11 @@ type
     fakFileRead          ## `file_read`
     fakPlan              ## `plan`
     fakUserInput         ## `user_input` (an instruction the operator sent)
+    fakApproval          ## `approval_required` (a step waits for approval)
+    fakLogin             ## `login_required` (a service waits for sign-in)
+    fakBudgetStop        ## `budget_circuit_breaker_tripped` (spend stopped)
+    fakSpend             ## `spend_warning`, `budget_override_approved`
+    fakTurnComplete      ## `turn_complete`
     fakOther             ## anything else, shown by its wire type
 
   ActivityLine* = object
@@ -153,6 +158,32 @@ proc questionAgentOf*(logMessage: string): string =
     logMessage[AgentQuestionLogPrefix.len ..< close]
   else:
     ""
+
+proc amountWords*(unit: string; amount: int64): string =
+  ## A spend amount in its unit's words: `usd` amounts are microdollars on
+  ## the wire (`$8.20`), `tokens` are counted (`410000 tokens`), and
+  ## `subscription_window_percent` is a percentage (`80%`). Any other unit
+  ## is the number and the unit.
+  case unit
+  of "usd":
+    let cents = amount div 10_000
+    let sign = if cents < 0: "-" else: ""
+    let whole = abs(cents)
+    sign & "$" & $(whole div 100) & "." & align($(whole mod 100), 2, '0')
+  of "tokens": $amount & " tokens"
+  of "subscription_window_percent": $amount & "%"
+  else: $amount & (if unit.len > 0: " " & unit else: "")
+
+proc spendLimitWords(node: JsonNode): string =
+  ## "<spent> of the <limit> <window> limit (<scope>)", the part of a spend
+  ## line every spend event shares.
+  let unit = node.fieldStr("unit")
+  let window = node.fieldStr("window").replace('_', ' ')
+  let scope = node.fieldStr("scope")
+  amountWords(unit, node.fieldNum("spent")) & " of the " &
+    amountWords(unit, node.fieldNum("limit")) &
+    (if window.len > 0: " " & window else: "") & " limit" &
+    (if scope.len > 0: " (" & scope & ")" else: "")
 
 proc activityLine*(node: JsonNode): ActivityLine =
   ## The line for one session event (its wire JSON).
@@ -273,6 +304,49 @@ proc activityLine*(node: JsonNode): ActivityLine =
     result.kind = fakOther
     let outcome = node.fieldStr("outcome").replace('_', ' ')
     result.text = "Session ended" & (if outcome.len > 0: " (" & outcome & ")" else: "")
+  of "approval_required":
+    # The summary says what the step would do, which may quote private
+    # work: the category names the wait, the summary stays in the details.
+    result.kind = fakApproval
+    let category = node.fieldStr("category")
+    result.text = "Approval required" &
+      (if category.len > 0: " (" & category & ")" else: "")
+  of "login_required":
+    result.kind = fakLogin
+    let provider = node.fieldStr("provider")
+    result.text = "Sign-in required" &
+      (if provider.len > 0: " (" & provider & ")" else: "")
+  of "spend_warning":
+    result.kind = fakSpend
+    result.text = "Spend warning: " & spendLimitWords(node)
+    result.level = "warn"
+  of "budget_circuit_breaker_tripped":
+    result.kind = fakBudgetStop
+    result.text = "Budget limit reached: " & spendLimitWords(node)
+    result.level = "error"
+  of "budget_override_approved":
+    # The approver's note is free text: never part of the line.
+    result.kind = fakSpend
+    let unit = node.fieldStr("unit")
+    let window = node.fieldStr("window").replace('_', ' ')
+    let scope = node.fieldStr("scope")
+    var where: seq[string]
+    if window.len > 0: where.add window
+    if scope.len > 0: where.add scope
+    result.text = "Budget raised by " & amountWords(unit, node.fieldNum("delta")) &
+      " to " & amountWords(unit, node.fieldNum("new_limit")) &
+      (if where.len > 0: " (" & where.join(", ") & ")" else: "")
+  of "turn_complete":
+    result.kind = fakTurnComplete
+    let reason = node.fieldStr("stop_reason").replace('_', ' ')
+    var parts: seq[string]
+    if reason.len > 0: parts.add reason
+    if not node.fieldChild("input_tokens").isNil or
+        not node.fieldChild("output_tokens").isNil:
+      parts.add $node.fieldNum("input_tokens") & " tokens in, " &
+        $node.fieldNum("output_tokens") & " out"
+    result.text = "Turn complete" &
+      (if parts.len > 0: " (" & parts.join("; ") & ")" else: "")
   else:
     result.kind = fakOther
     result.text = eventType.replace('_', ' ')
