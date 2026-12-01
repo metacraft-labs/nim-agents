@@ -2,15 +2,22 @@
 ## activity timeline as a line: its own words, or a deliberate generic row.
 ##
 ## 1. THE GUARD. `session_event_types.SessionEventTypes` is held to the
-##    `SessionEvent` union in Agent Harbor's published OpenAPI document,
-##    read from the agent-harbor checkout: every `oneOf` variant's `type` is
-##    in the table, and every table entry is a variant. A type the server
-##    adds, or drops, fails here by name. The document is
-##    `$AGENT_HARBOR_OPENAPI_JSON` when that is set, else
-##    `ah/agent-harbor/public-repo/api/openapi.json` in the workspace that
-##    holds this checkout (the path `repos/agent-harbor.toml` gives it). When
-##    neither exists the test FAILS, naming both: a guard that cannot read
-##    the server's list has not checked anything.
+##    `SessionEvent` union in Agent Harbor's published OpenAPI document
+##    (`public-repo/api/openapi.json`): every `oneOf` variant's `type` is in
+##    the table, and every table entry is a variant. A type the server adds,
+##    or drops, fails here by name. It is checked twice:
+##
+##    - ALWAYS, against the dated copy of the union's types in
+##      `tests/fixtures/agent-harbor-session-event-types.json`, which names
+##      the agent-harbor revision and date it was taken from. This is what a
+##      CI run checks: CI has no agent-harbor checkout.
+##    - WHENEVER the live document is present: `$AGENT_HARBOR_OPENAPI_JSON`
+##      when that is set (a file it names must exist), else
+##      `ah/agent-harbor/public-repo/api/openapi.json` in the workspace that
+##      holds this checkout. When there is none, the test says that it
+##      checked only the copy, and does not fail. When the
+##      live list differs, refresh the copy (its revision and date too) and
+##      decide how each new type is shown.
 ##
 ## 2. EVERY TYPE REACHES THE TIMELINE. One event of each of the 61 types,
 ##    in its wire shape, is decoded by nim-agent-harbor's `eventFromJson`,
@@ -63,33 +70,55 @@ proc serverTypes(path: string): seq[string] =
     doAssert name.len > 0, "a SessionEvent variant without a type tag: " & $variant
     result.add name
 
+const VendoredList = currentSourcePath().parentDir / "fixtures" /
+                     "agent-harbor-session-event-types.json"
+
+proc vendoredTypes(): (seq[string], string) =
+  ## The dated copy's types, and where they came from.
+  let copy = parseFile(VendoredList)
+  for name in copy{"types"}: result[0].add name.getStr
+  result[1] = "agent-harbor " & copy{"agentHarborRevision"}.getStr &
+    " (" & copy{"agentHarborBranch"}.getStr & ", " &
+    copy{"revisionDate"}.getStr & ")"
+
+proc checkAgainst(listed: seq[string]; source: string) =
+  ## The table and `listed` are the same set; each difference is named.
+  var named = initHashSet[string]()
+  for entry in SessionEventTypes: named.incl entry.wire
+  var unnamed, retired: seq[string]
+  for wire in listed:
+    if wire notin named: unnamed.add wire
+  let served = listed.toHashSet
+  for entry in SessionEventTypes:
+    if entry.wire notin served: retired.add entry.wire
+  checkpoint "list: " & source
+  checkpoint "types the list has that the table does not name: " &
+    unnamed.join(", ")
+  checkpoint "types the table names that the list does not have: " &
+    retired.join(", ")
+  check unnamed.len == 0
+  check retired.len == 0
+  check listed.len == served.len   # no type listed twice
+
 suite "the table names every type Agent Harbor's SessionEvent union has":
-  test "the table and the server's list are the same set":
+  test "the table and the dated copy of the server's list are the same set":
+    let (types, source) = vendoredTypes()
+    check types.len > 0
+    checkAgainst(types, "the dated copy, from " & source)
+
+  test "the table and the live document are the same set, when it is present":
     let fromEnv = getEnv("AGENT_HARBOR_OPENAPI_JSON")
     let path = if fromEnv.len > 0: fromEnv else: workspaceDocument()
-    if path.len == 0 or not fileExists(path):
-      checkpoint "Agent Harbor's OpenAPI document was not found: set " &
-        "AGENT_HARBOR_OPENAPI_JSON, or check agent-harbor out at " &
-        "ah/agent-harbor in this workspace (repro sync)"
+    if fromEnv.len > 0 and not fileExists(fromEnv):
+      # Named but missing is a mistake in the run, not an absent checkout.
+      checkpoint "AGENT_HARBOR_OPENAPI_JSON names no file: " & fromEnv
       fail()
+    elif path.len == 0:
+      echo "    NOT MEASURED against the live document: no agent-harbor ",
+        "checkout at ah/agent-harbor and AGENT_HARBOR_OPENAPI_JSON unset; ",
+        "checked only the dated copy, from ", vendoredTypes()[1]
     else:
-      let server = serverTypes(path)
-      var named = initHashSet[string]()
-      for entry in SessionEventTypes: named.incl entry.wire
-      var unnamed, retired: seq[string]
-      for wire in server:
-        if wire notin named: unnamed.add wire
-      let served = server.toHashSet
-      for entry in SessionEventTypes:
-        if entry.wire notin served: retired.add entry.wire
-      checkpoint "document: " & path
-      checkpoint "types the server sends that the table does not name: " &
-        unnamed.join(", ")
-      checkpoint "types the table names that the server no longer sends: " &
-        retired.join(", ")
-      check unnamed.len == 0
-      check retired.len == 0
-      check server.len == served.len   # no variant listed twice
+      checkAgainst(serverTypes(path), "the live document " & path)
 
   test "the table names each type once":
     var seen = initHashSet[string]()

@@ -197,8 +197,10 @@ const agentsTestSpecs: seq[AgentsTestSpec] = @[
   AgentsTestSpec(source: "tests/test_activity_modules_are_transport_free.nim",
     binary: "build/test-bin/test_activity_modules_are_transport_free",
     serial: false),
-  # Native only: it reads Agent Harbor's OpenAPI document from the agent-harbor
-  # checkout (or `$AGENT_HARBOR_OPENAPI_JSON`) and fails when it cannot.
+  # Native only: it reads files. It checks the session event table against
+  # the dated copy of Agent Harbor's type list in `tests/fixtures/`, and
+  # against the live OpenAPI document when an agent-harbor checkout (or
+  # `$AGENT_HARBOR_OPENAPI_JSON`) is present; CI has none, and runs the first.
   AgentsTestSpec(source: "tests/test_session_event_types.nim",
     binary: "build/test-bin/test_session_event_types", serial: false),
   AgentsTestSpec(source: "tests/test_review_record.nim",
