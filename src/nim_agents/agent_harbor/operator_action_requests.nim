@@ -97,3 +97,13 @@ proc operatorActionRequest*(client: HarborClient;
      oaStartTestRun, oaCancelTestRun, oaOpenTraceReplay, oaDownloadTrace:
     notSent(action, "Agent Harbor serves no route for it yet")
     HttpRequest()
+
+proc keylessActionRequest*(action: OperatorAction): HttpRequest =
+  ## The request that carries `action`, built for no server and with no
+  ## credentials: its `url` is the path alone (`/api/v1/...`). For a desktop
+  ## window, which never holds the key (D92): its host adds the server and
+  ## the key and sends it. Raises `HarborError` as `operatorActionRequest`
+  ## does. The window imports this module, never the Agent Harbor client.
+  let keyless = newHarborClient("", proc(request: HttpRequest): HttpResponse =
+    raise newException(HarborError, "a keyless request is sent by its host"))
+  keyless.operatorActionRequest(action)

@@ -12,7 +12,7 @@
 ## against a real server; this test checks the mapping from the action.
 ## Runs on the C and JS targets.
 
-import std/[json, strutils]
+import std/[json, sequtils, strutils]
 import unittest
 import nim_everywhere
 import nim_agent_harbor
@@ -116,6 +116,14 @@ suite "operator actions as requests":
     except HarborError as error:
       check "Agent Harbor" in error.msg
       check "person credential" in error.msg
+
+  test "a keyless request names only the path, and carries no key":
+    let action = stopSession("s1")
+    let request = keylessActionRequest(action)
+    check ($request.httpMethod, request.url) == ("POST", "/api/v1/sessions/s1/stop")
+    check request.headers.allIt(it.name != "Authorization")
+    expect HarborError:
+      discard keylessActionRequest(launchTask("x", @[]))
 
   test "actions this client does not send raise, naming the action":
     for action in [cancelLogin("s1", "l1"),
