@@ -15,9 +15,13 @@
 ##      when that is set (a file it names must exist), else
 ##      `ah/agent-harbor/public-repo/api/openapi.json` in the workspace that
 ##      holds this checkout. When there is none, the test says that it
-##      checked only the copy, and does not fail. When the
-##      live list differs, refresh the copy (its revision and date too) and
-##      decide how each new type is shown.
+##      checked only the copy, and does not fail. Against the live document
+##      it fails only on a type the document has and the table does not
+##      name: the server added one. A type the table names that the
+##      document lacks is a note naming the document's revision, not a
+##      failure: other workspaces keep older agent-harbor checkouts. When the
+##      server adds a type, refresh the copy (its revision and date too) and
+##      decide how the new type is shown.
 ##
 ## 2. EVERY TYPE REACHES THE TIMELINE. One event of each of the 61 types,
 ##    in its wire shape, is decoded by nim-agent-harbor's `eventFromJson`,
@@ -35,7 +39,7 @@
 ##
 ## No test doubles: the inputs are invented events in the wire shapes of
 ## Agent Harbor's schema, and everything they pass through is production.
-import std/[json, os, sets, strutils, unittest]
+import std/[json, os, osproc, sets, strutils, unittest]
 import nim_agents/activity_groups
 import nim_agents/agent_harbor/session_event_types
 
@@ -81,24 +85,52 @@ proc vendoredTypes(): (seq[string], string) =
     " (" & copy{"agentHarborBranch"}.getStr & ", " &
     copy{"revisionDate"}.getStr & ")"
 
-proc checkAgainst(listed: seq[string]; source: string) =
-  ## The table and `listed` are the same set; each difference is named.
+type ListDifference = object
+  unnamed: seq[string]  ## types the list has that the table does not name
+  missing: seq[string]  ## types the table names that the list lacks
+  repeated: bool        ## a type listed twice
+
+proc differenceFrom(listed: seq[string]): ListDifference =
+  ## How the table and `listed` differ, each difference by name.
   var named = initHashSet[string]()
   for entry in SessionEventTypes: named.incl entry.wire
-  var unnamed, retired: seq[string]
   for wire in listed:
-    if wire notin named: unnamed.add wire
+    if wire notin named: result.unnamed.add wire
   let served = listed.toHashSet
   for entry in SessionEventTypes:
-    if entry.wire notin served: retired.add entry.wire
+    if entry.wire notin served: result.missing.add entry.wire
+  result.repeated = listed.len != served.len
+
+template checkAgainst(listed: seq[string]; source: string;
+                      olderListMayLack = false) =
+  ## The table and `listed` are the same set; each difference is named.
+  ## With `olderListMayLack`, a type the table names that `listed` lacks is
+  ## printed as a note instead of failing: `listed` may come from an older
+  ## server than the table was written for. A template, so that its checks
+  ## fail the test they are written in.
+  let difference = differenceFrom(listed)
   checkpoint "list: " & source
   checkpoint "types the list has that the table does not name: " &
-    unnamed.join(", ")
+    difference.unnamed.join(", ")
   checkpoint "types the table names that the list does not have: " &
-    retired.join(", ")
-  check unnamed.len == 0
-  check retired.len == 0
-  check listed.len == served.len   # no type listed twice
+    difference.missing.join(", ")
+  check difference.unnamed.len == 0
+  if olderListMayLack:
+    if difference.missing.len > 0:
+      echo "    NOTE: ", source, " lacks ", difference.missing.len,
+        " type(s) the table names (an older server?): ",
+        difference.missing.join(", ")
+  else:
+    check difference.missing.len == 0
+  check not difference.repeated
+
+proc documentRevision(path: string): string =
+  ## The agent-harbor commit the document at `path` is checked out at, or
+  ## "an unknown revision" when it is not in a git checkout.
+  let (output, code) = execCmdEx("git -C " & quoteShell(path.parentDir) &
+                                 " rev-parse --short=10 HEAD")
+  if code == 0 and output.strip.len > 0: "agent-harbor " & output.strip
+  else: "an unknown revision"
 
 suite "the table names every type Agent Harbor's SessionEvent union has":
   test "the table and the dated copy of the server's list are the same set":
@@ -106,7 +138,7 @@ suite "the table names every type Agent Harbor's SessionEvent union has":
     check types.len > 0
     checkAgainst(types, "the dated copy, from " & source)
 
-  test "the table and the live document are the same set, when it is present":
+  test "the live document names no type the table lacks, when it is present":
     let fromEnv = getEnv("AGENT_HARBOR_OPENAPI_JSON")
     let path = if fromEnv.len > 0: fromEnv else: workspaceDocument()
     if fromEnv.len > 0 and not fileExists(fromEnv):
@@ -118,7 +150,8 @@ suite "the table names every type Agent Harbor's SessionEvent union has":
         "checkout at ah/agent-harbor and AGENT_HARBOR_OPENAPI_JSON unset; ",
         "checked only the dated copy, from ", vendoredTypes()[1]
     else:
-      checkAgainst(serverTypes(path), "the live document " & path)
+      checkAgainst(serverTypes(path), "the live document " & path & " at " &
+                   documentRevision(path), olderListMayLack = true)
 
   test "the table names each type once":
     var seen = initHashSet[string]()
