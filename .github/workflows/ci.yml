@@ -16,8 +16,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The tests run in ci-reprobuild.yml (`repro build` / `repro test`, which is
+# what `just build` / `just test` run). That graph runs the JS tests through
+# tools/nim-js-test-gate.mjs, the same log judge `just test-js` applies, so the
+# former `just test-js` job here repeated a subset of that lane and is gone.
 jobs:
-  test:
+  lint:
     strategy:
       fail-fast: false
       matrix:
@@ -48,44 +52,6 @@ jobs:
       # `bash -e` WITHOUT pipefail, so `cmd | tee` takes tee's exit status and a
       # failing command was reported as a passing job. `shell: bash` selects
       # `bash --noprofile --norc -eo pipefail`.
-      # `just test` is `repro test`, which ci-reprobuild.yml runs on all five
-      # legs. What it does not cover is the JS gate's log checks (a failure
-      # sentinel, or no `[OK]` line), so this job runs `just test-js`.
-      - run: dev-exec just test-js 2>&1 | tee test.log
-        shell: bash
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-log-${{ join(matrix.runner, '-') }}
-          path: test.log
-  lint:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [[self-hosted, linux, x64], [self-hosted, linux, arm64], [self-hosted, macos, arm64]]
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      # Siblings (nim-acp, nim-agent-harbor, nim-everywhere) are cloned by
-      # setup-dev-env at the revisions repro.lock pins. The old per-repo
-      # `actions/checkout path: ../<sibling>` steps are refused by
-      # actions/checkout ("Repository path ... is not under ..."), and they
-      # took each sibling's default branch rather than the locked revision.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-      - name: Setup dev env (nix flavor)
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
-        with:
-          env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-      # See the note on the first tee'd step: without pipefail, `| tee` masks failure.
       - run: dev-exec just lint 2>&1 | tee lint.log
         shell: bash
       - uses: actions/upload-artifact@v4
@@ -107,7 +73,7 @@ jobs:
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
           substituters: ${{ vars.SUBSTITUTERS }}
           nix-github-token: ${{ secrets.GITHUB_TOKEN }}
-      # See the note on the first tee'd step: without pipefail, `| tee` masks failure.
+      # As in the lint job: without pipefail, `| tee` masks failure.
       - run: nix build .#default 2>&1 | tee nix-build.log
         shell: bash
       - uses: actions/upload-artifact@v4

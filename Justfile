@@ -76,10 +76,9 @@ build-js:
 # Test: run the native and JS test corpus through `repro test` (one build edge
 # and one execute edge per module; the JS modules run under node). CI runs the
 # same command. `test-native` and `test-js` below run the same modules directly
-# with the compiler. `test-js` also applies `tools/nim-js-test-gate.sh`, which
-# additionally fails a module whose log has a failure sentinel or no `[OK]`
-# line; the graph keys on the exit status of `node` and does not read the log,
-# so that stricter check lives only in `test-js`.
+# with the compiler. Both `test-js` and the graph's JS edges judge a run with
+# `tools/nim-js-test-gate.mjs`, which also fails a module whose log has a
+# failure sentinel or no `[OK]` line.
 test:
     repro test
 

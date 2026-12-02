@@ -67,11 +67,13 @@
 ##     EXECUTE pair per file, collected into ``js-test-builds`` / ``js-test``
 ##     and also folded into ``test-builds`` / ``test``.
 ##
-## The ``Justfile`` runs the JS tests through ``tools/nim-js-test-gate.sh``,
-## which additionally greps the log for failure sentinels and requires an
-## ``[OK]`` line. The graph keys on ``node``'s exit status instead, so a JS test
-## module that registers no test at all passes here and fails there; the script
-## stays authoritative for ``just test-js``, and CI's ``ci.yml`` runs it.
+## Each JS EXECUTE edge runs ``node tools/nim-js-test-gate.mjs <module>.js``,
+## not the module directly. The gate runs the module as a child and fails a
+## log with a failure sentinel or with no ``[OK]`` line as well as a non-zero
+## exit, so a JS module whose suites compiled out (which ``node`` runs to exit 0
+## having tested nothing) fails here too. ``just test-js`` compiles through
+## ``tools/nim-js-test-gate.sh``, which hands its output to the same ``.mjs``
+## judge.
 ##
 ## ``tests/test_nimcache_is_worktree_local.nim`` is an ordinary native pair: it
 ## passes under ``repro`` because the repo-root ``config.nims`` still applies.
@@ -155,7 +157,8 @@ const agentsJsBuildStems: seq[string] = @[
   "test_agents", "test_consumers", "test_session_load_client",
   "test_agent_harbor_domain", "test_agent_harbor_fleet_fold",
   "test_activity_groups", "test_review_record", "test_change_diff",
-  "test_inbox", "test_instruction_composer", "test_operator_action_requests",
+  "test_inbox", "test_inbox_cursor", "test_instruction_composer",
+  "test_operator_action_requests",
   "test_result_commands",
   "test_suggested_actions", "test_prompt_context", "test_activity_model",
   "test_evidence_call", "test_activity_text", "test_activity_feed", "test_workspace", "test_agent_tabs", "test_diff_walk",
@@ -166,7 +169,8 @@ const agentsJsTestStems: seq[string] = @[
   "test_activity", "test_activity_groups", "test_agent_harbor_domain",
   "test_agent_harbor_fleet_fold", "test_agents", "test_consumers",
   "test_session_load_client", "test_review_record", "test_change_diff",
-  "test_inbox", "test_instruction_composer", "test_operator_action_requests",
+  "test_inbox", "test_inbox_cursor", "test_instruction_composer",
+  "test_operator_action_requests",
   "test_result_commands",
   "test_suggested_actions", "test_prompt_context", "test_activity_model",
   "test_evidence_call", "test_activity_text", "test_activity_feed", "test_workspace", "test_agent_tabs", "test_diff_walk",
@@ -211,6 +215,8 @@ const agentsTestSpecs: seq[AgentsTestSpec] = @[
     binary: "build/test-bin/test_change_diff", serial: false),
   AgentsTestSpec(source: "tests/test_inbox.nim",
     binary: "build/test-bin/test_inbox", serial: false),
+  AgentsTestSpec(source: "tests/test_inbox_cursor.nim",
+    binary: "build/test-bin/test_inbox_cursor", serial: false),
   AgentsTestSpec(source: "tests/test_test_runs.nim",
     binary: "build/test-bin/test_test_runs", serial: false),
   AgentsTestSpec(source: "tests/test_trace_links.nim",
@@ -393,6 +399,7 @@ package nim_agents:
     # JS and ``node`` would exit 0 on a failed assertion, so the edge adds it
     # itself. The compile and the run are two edges so a change that leaves the
     # emitted JS identical does not re-run the tests.
+    const jsTestGate = "tools/nim-js-test-gate.mjs"
     var jsTestBuildActions: seq[BuildActionDef] = @[]
     var jsTestExecuteActions: seq[BuildActionDef] = @[]
     for stem in agentsJsTestStems:
@@ -404,13 +411,26 @@ package nim_agents:
         paths = @["src"],
         actionId = "nim_agents.js_test_build." & stem,
         extraInputs = @["src", "nim_agents.nimble"])
+      # The run goes through ``tools/nim-js-test-gate.mjs``, the same judge
+      # ``just test-js`` uses: besides ``node``'s exit status it fails a log
+      # with a failure sentinel or with no ``[OK]`` line (a module whose
+      # suites compiled out on JS, which ``node`` runs to exit 0 having
+      # tested nothing).
       let jsTestExecuteEdge = node(
-        args = @[jsOut],
+        args = @[jsTestGate, jsOut],
         actionId = "nim_agents.js_test_execute." & stem,
         after = @[jsTestBuildEdge],
-        extraInputs = @[jsOut])
+        extraInputs = @[jsOut, jsTestGate])
       jsTestBuildActions.add(jsTestBuildEdge)
       jsTestExecuteActions.add(jsTestExecuteEdge)
+
+    # The gate's own test: the real gate over node programs that print what
+    # passing and failing ``unittest`` runs print (see the file's header).
+    let jsGateTestEdge = node(
+      args = @["tests/test_nim_js_test_gate.mjs"],
+      actionId = "nim_agents.test_execute.test_nim_js_test_gate",
+      extraInputs = @["tests/test_nim_js_test_gate.mjs", jsTestGate])
+    jsTestExecuteActions.add(jsGateTestEdge)
 
     discard collect("js-build", jsBuildActions)
     discard collect("js-test-builds", jsTestBuildActions)
