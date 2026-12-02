@@ -3,11 +3,12 @@ alias fmt := format
 
 paths := "--path:src --path:../nim-everywhere/src --path:../nim-acp/src --path:../nim-agent-harbor/src"
 
-# Build: compile every test module, native and JS, through the reprobuild graph
-# (`repro.nim`). CI runs the same command. `build-native` and `build-js` below
-# compile the same modules directly with the compiler, for a quick edit loop.
+# Build: the reprobuild graph (`repro.nim`) with its test, bench and lint
+# collections left out, which compiles every test module, native and JS. CI
+# runs the same command. `build-native` and `build-js` below compile the same
+# modules directly with the compiler, for a quick edit loop.
 build:
-    repro build .#test-builds
+    repro build
 
 build-native:
     nim c {{paths}} tests/test_acp_launch_prefix.nim
