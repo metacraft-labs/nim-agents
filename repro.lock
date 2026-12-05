@@ -11,6 +11,6 @@ deps = [
   # The entry above is this repository itself; its revision changes on every landing,
   # so it is kept apart from the pins below and a merge that moves one of them never touches it.
   { name = "nim-acp", coord_kind = "vcs", url = "https://github.com/metacraft-labs/nim-acp", revision = "b66b546764cf309e0f59c6eb7c5fbd7c6e458f08", integrity = "git-sha1:b66b546764cf309e0f59c6eb7c5fbd7c6e458f08", version = "", visibility = "public", participation = "", depends = "", tags = "" },
-  { name = "nim-agent-harbor", coord_kind = "vcs", url = "https://github.com/metacraft-labs/nim-agent-harbor", revision = "10de866f3d2517034e529fdd9a77a6b6114f4fe8", integrity = "git-sha1:10de866f3d2517034e529fdd9a77a6b6114f4fe8", version = "", visibility = "public", participation = "", depends = "", tags = "" },
-  { name = "nim-everywhere", coord_kind = "vcs", url = "https://github.com/metacraft-labs/nim-everywhere", revision = "100bf30cfc6b0f1dc2aa71d9aee3f03080a0fb4e", integrity = "git-sha1:100bf30cfc6b0f1dc2aa71d9aee3f03080a0fb4e", version = "", visibility = "public", participation = "", depends = "", tags = "" }
+  { name = "nim-agent-harbor", coord_kind = "vcs", url = "https://github.com/metacraft-labs/nim-agent-harbor", revision = "64a1c55efd38771cc988a6ab06ad1f48f67d2994", integrity = "git-sha1:64a1c55efd38771cc988a6ab06ad1f48f67d2994", version = "", visibility = "public", participation = "", depends = "", tags = "" },
+  { name = "nim-everywhere", coord_kind = "vcs", url = "https://github.com/metacraft-labs/nim-everywhere", revision = "a9cd458b25080c50047346d6f974e22ab442c17a", integrity = "git-sha1:a9cd458b25080c50047346d6f974e22ab442c17a", version = "", visibility = "public", participation = "", depends = "", tags = "" }
 ]
