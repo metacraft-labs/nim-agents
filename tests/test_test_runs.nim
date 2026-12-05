@@ -549,6 +549,15 @@ suite "a platform run that ends without reaching a test":
     check run.rollupOf(Tests[0]) == tsNotRun
     check not run.isActive
 
+  test "a platform run that finishes leaves no test running":
+    # A test that started and got no result before an ordinary run-finished
+    # (its runner crashed) is errored, not left running for good.
+    var run = newRun()
+    run.apply(ev("run-started", Linux), started(Linux, Tests[0]),
+              finished(Linux, Tests[1], "passed"), ev("run-finished", Linux))
+    check run.statuses(Linux) == @["errored", "passed", "not-run", "not-run"]
+    check run.rollupOf(Tests[0]) != tsRunning
+
   test "a cancelled run keeps its own cancelled, never not run":
     var run = newRun()
     run.apply(ev("run-started", Linux), finished(Linux, Tests[0], "passed"),
