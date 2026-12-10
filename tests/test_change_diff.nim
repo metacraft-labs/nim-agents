@@ -298,3 +298,220 @@ suite "key source files, filters, one file":
     check not diff.specDiff("specs/absent.md").found
     check positionText(2, 22) == "3 of 22"
     check positionText(-1, 22) == ""
+
+suite "paths as git writes them":
+  test "a quoted path's escapes: newline, quote, backslash and octal bytes":
+    let diff = parseUnifiedDiff("""
+diff --git "a/notes/line\nbreak.md" "b/notes/line\nbreak.md"
+--- "a/notes/line\nbreak.md"
++++ "b/notes/line\nbreak.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/say \"hi\".md" "b/say \"hi\".md"
+--- "a/say \"hi\".md"
++++ "b/say \"hi\".md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/back\\slash.md" "b/back\\slash.md"
+--- "a/back\\slash.md"
++++ "b/back\\slash.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/caf\303\251.md" "b/caf\303\251.md"
+--- "a/caf\303\251.md"
++++ "b/caf\303\251.md"
+@@ -1 +1 @@
+-a
++b
+""")
+    check diff.files.paths == @["notes/line\nbreak.md", "say \"hi\".md",
+                                "back\\slash.md", "caf\xC3\xA9.md"]
+
+  test "the mnemonic prefixes git may write in place of a/ and b/":
+    let diff = parseUnifiedDiff("""
+diff --git i/src/a.nim w/src/a.nim
+--- i/src/a.nim
++++ w/src/a.nim
+@@ -1 +1 @@
+-x
++y
+diff --git c/src/b.nim o/src/b.nim
+--- c/src/b.nim
++++ o/src/b.nim
+@@ -1 +1 @@
+-x
++y
+""")
+    check diff.files.paths == @["src/a.nim", "src/b.nim"]
+    for f in diff.files: check f.oldPath == ""
+
+  test "plain diff -u: the timestamp after the tab is not part of the path":
+    let diff = parseUnifiedDiff(
+      "--- src/old.txt\t2026-12-01 10:00:00.000000000 +0000\n" &
+      "+++ src/old.txt\t2026-12-02 10:00:00.000000000 +0000\n" &
+      "@@ -1 +1 @@\n-a\n+b\n")
+    check diff.files.paths == @["src/old.txt"]
+    check diff.files[0].status == csModified
+    check (diff.files[0].added, diff.files[0].removed) == (1, 1)
+
+  test "a file with no ---/+++ lines takes its path from the diff --git line, spaces and all":
+    let diff = parseUnifiedDiff("""
+diff --git a/my pic.png b/my pic.png
+index 1111111..2222222 100644
+Binary files a/my pic.png and b/my pic.png differ
+""")
+    check diff.files.paths == @["my pic.png"]
+    check diff.files[0].oldPath == ""
+    check diff.files[0].binary
+    # The modified binary file of the branch diff has no old path either.
+    check parseUnifiedDiff(BranchDiff).files[5].oldPath == ""
+
+  test "git diff --binary's GIT binary patch is a binary file":
+    let diff = parseUnifiedDiff("""
+diff --git a/img/logo.png b/img/logo.png
+index 1111111..2222222 100644
+GIT binary patch
+literal 4
+LcmZ?wbYK7g00RI6
+
+literal 4
+LcmZ?wbYK7g00RI6
+
+""")
+    check diff.files.paths == @["img/logo.png"]
+    check diff.files[0].binary
+    check diff.files[0].hunks.len == 0
+
+suite "hunk headers and what a parse marks":
+  test "a hunk header has exactly one old and one new range":
+    var h: DiffHunk
+    check parseHunkHeader("@@ -1,2 +3,4 @@ proc x()", h)
+    check (h.oldStart, h.oldCount, h.newStart, h.newCount) == (1, 2, 3, 4)
+    check not parseHunkHeader("@@ -1 +1 +1 @@", h)
+    check not parseHunkHeader("@@ -1 -1 @@", h)
+    check not parseHunkHeader("@@@ -1 -1 +1 @@@", h)
+
+  test "the end-of-file marker's text is the marker without its backslash":
+    let f = parseUnifiedDiff(BranchDiff).files[6]
+    check f.hunks[0].lines[1].text == "No newline at end of file"
+
+  test "every file and hunk carries the origin it was parsed with, and its hunks":
+    let working = parseUnifiedDiff(WorkingTreeDiff, coUncommitted)
+    check working.files.len == 4
+    for f in working.files:
+      check f.origin == coUncommitted
+      check f.hasHunks
+      for h in f.hunks: check h.origin == coUncommitted
+    for f in parseUnifiedDiff(BranchDiff).files:
+      check f.origin == coCommitted
+      check f.hasHunks
+      for h in f.hunks: check h.origin == coCommitted
+
+  test "the roll-up of one file":
+    let one = parseUnifiedDiff(WorkingTreeDiff).files[3 .. 3]
+    check ChangeDiff(files: one).rollUpText(ended = true, readOk = true) ==
+      "1 file +1 \xE2\x88\x920"
+
+suite "a file the branch and the working tree both change":
+  const Committed = """
+diff --git a/a.nim b/a.nim
+--- a/a.nim
++++ b/a.nim
+@@ -1,2 +1,2 @@
+-x
++y
+ keep
+diff --git a/icon.dat b/icon.dat
+--- a/icon.dat
++++ b/icon.dat
+@@ -1 +1 @@
+-v1
++v2
+"""
+  const Working = """
+diff --git a/a.nim b/a.nim
+--- a/a.nim
++++ b/a.nim
+@@ -1,2 +1,2 @@
+-y
+-keep
++z
++kept
+diff --git a/icon.dat b/icon.dat
+index 1111111..2222222 100644
+Binary files a/icon.dat and b/icon.dat differ
+"""
+
+  test "its counts are both diffs' counts, and its uncommitted hunks are marked so":
+    # The working-tree diff is parsed with the default origin: the join marks it.
+    let joined = mergeBaseRelative(parseUnifiedDiff(Committed), parseUnifiedDiff(Working))
+    let a = joined.files[0]
+    check a.path == "a.nim"
+    check a.origin == coBoth
+    check (a.added, a.removed) == (3, 3)
+    check a.hunks.len == 2
+    check a.hunks[0].origin == coCommitted
+    check a.hunks[1].origin == coUncommitted
+
+  test "it is binary when the working tree makes it binary":
+    let joined = mergeBaseRelative(parseUnifiedDiff(Committed), parseUnifiedDiff(Working))
+    check joined.files[1].path == "icon.dat"
+    check joined.files[1].binary
+    check not joined.files[0].binary
+
+  test "it has hunks only when both sides were read with theirs":
+    let listed = ChangeDiff(files: @[ChangedFile(path: "a.nim", status: csModified,
+                                                 added: 1, removed: 1, hasHunks: false)])
+    let joined = mergeBaseRelative(listed, parseUnifiedDiff(Working))
+    check joined.files[0].origin == coBoth
+    check not joined.files[0].hasHunks
+    let listedWorking = mergeBaseRelative(parseUnifiedDiff(Committed),
+                                          ChangeDiff(files: listed.files))
+    check listedWorking.files[0].origin == coBoth
+    check not listedWorking.files[0].hasHunks
+    check mergeBaseRelative(parseUnifiedDiff(Committed),
+                            parseUnifiedDiff(Working)).files[0].hasHunks
+
+suite "finding and filtering files":
+  let diff = parseUnifiedDiff(BranchDiff)
+
+  test "a key path matches a file whose path ends with it, at a path separator":
+    check diff.files[3].isKeyFile(["./orbit/measures.nim"])
+    check diff.files[2].isKeyFile(["orbit/legacy.nim"])
+    check not diff.files[2].isKeyFile(["vendor/libsrc/orbit/legacy.nim"])
+    check not diff.files[2].isKeyFile(["egacy.nim"])
+
+  test "the Modified filter keeps only modified files":
+    check filterFiles(diff.files, sfModified).paths == @["src/orbit/propagator.nim",
+                                                         "assets/orbit.png",
+                                                         "notes/with\ttab.md"]
+
+  test "the search box ignores the spaces around a query":
+    check filterFiles(diff.files, sfAll, "  units  ").paths == @["src/orbit/measures.nim"]
+
+  test "a path after the change wins over another file's old path":
+    let moved = parseUnifiedDiff("""
+diff --git a/x.nim b/y.nim
+similarity index 100%
+rename from x.nim
+rename to y.nim
+diff --git a/x.nim b/x.nim
+new file mode 100644
+--- /dev/null
++++ b/x.nim
+@@ -0,0 +1 @@
++fresh
+""")
+    check moved.files.paths == @["y.nim", "x.nim"]
+    check moved.fileIndex("x.nim") == 1
+    check moved.fileIndex("y.nim") == 0
+    check moved.specDiff("x.nim").file.status == csAdded
+
+  test "the first file is found, and no file shown has no place":
+    check diff.specDiff("src/orbit/propagator.nim").found
+    check diff.specDiff("src/orbit/propagator.nim").file.hunks.len == 2
+    check positionText(0, 0) == ""
+    check positionText(0, 1) == "1 of 1"
