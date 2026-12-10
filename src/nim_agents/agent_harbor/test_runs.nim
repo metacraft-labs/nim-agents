@@ -32,13 +32,20 @@
 ## `run-started` for a platform it knows (its finished tests are kept) and a
 ## `trace-created` before its test's `test-finished`; on a cancelled
 ## `run-finished` marks every unfinished cell of that platform `cancelled`,
-## keeping the finished ones; and on any other `run-finished` makes every
-## cell of that platform that heard no event of its test (still `queued`)
-## `not run`, `unreached`, since the run ended before reaching it (a
-## provisional decision; its words are `UnreachedText`). A later
-## `run-started` of that platform queues those cells again. Illegal orders change nothing: an event naming
-## no platform, a test's event naming no test, a `test-started` for a cell
-## that already has its result (a cancelled cell has none), and a `test-started` or `trace-started` on a
+## keeping the finished ones; and on any other `run-finished` leaves no cell
+## of that platform `queued` or `running`: a cell that heard no event of its
+## test (still `queued`) becomes `not run`, `unreached`, since the run ended
+## before reaching it (its words are `UnreachedText`), and a cell whose test
+## started and never finished (still `running`; its runner stopped mid-test)
+## becomes `errored`, `unfinished`, since the run ended before the test
+## finished (its words are `UnfinishedText`); both are provisional decisions.
+## A later `run-started` of that platform queues the unreached cells again;
+## an unfinished cell stays `errored` until its test starts again, and a
+## result that still arrives for either is the test's own. Illegal orders
+## change nothing: an event naming no platform, a test's event naming no
+## test, a `test-started` for a cell that already has its result (a
+## cancelled cell has none, nor has an unfinished one: its `errored` is the
+## run's end, not the test's), and a `test-started` or `trace-started` on a
 ## platform run that has finished (until its next `run-started`). A reused
 ## result (a test certificate proved the
 ## test passed at this tree, so it did not run) is `passed` with `reused`
@@ -186,6 +193,10 @@ type
     unreached*: bool
       ## `not run` because its platform run ended before reaching it (see
       ## `UnreachedText`), not because no run asked for it.
+    unfinished*: bool
+      ## `errored` because its platform run ended after the test started and
+      ## before it finished (see `UnfinishedText`), not because the test
+      ## reported an error.
 
   PlatformRunState* = enum
     prsQueued = "queued"         ## created, before its `run-started`
@@ -244,11 +255,14 @@ const
   NotDiscoveredText* = "not discovered"
   RunInProgressOnPlatformText* = "A run is already in progress on this platform"
   RecordingDiscardedText* = "this test ran, but no recording was kept"
+    ## The Test Results pane's sentence for a test that ran and kept no
+    ## recording, so both panes say the same.
   UnreachedText* = "The run on this platform ended before reaching this test"
     ## Why a test a run asked for is `not run` once that platform run ended
     ## without an event for it (`TestCell.unreached`).
-    ## The Test Results pane's sentence for a test that ran and kept no
-    ## recording, so both panes say the same.
+  UnfinishedText* = "The run on this platform ended before this test finished"
+    ## Why a test that started is `errored` once that platform run ended
+    ## without its result (`TestCell.unfinished`).
 
 # ---------------------------------------------------------------------------
 # Platforms and words
@@ -627,11 +641,13 @@ proc applyTestRunEvent*(state: var TestRunState; event: TestRunEvent): bool =
     return false
   # A start never undoes a result: a `test-started` that arrives after its
   # `test-finished`, or twice, leaves a finished cell as it is. A cancelled
-  # cell is not a result: a platform run started again may run it.
-  if event.kind == tekTestStarted and
-      state.cell(platformKey(run.platform), event.testId).status in
-        {tsPassed, tsFailed, tsSkipped, tsErrored}:
-    return false
+  # cell is not a result, nor is an unfinished one (its `errored` is the
+  # run's end, not the test's): a platform run started again may run it.
+  if event.kind == tekTestStarted:
+    let c = state.cell(platformKey(run.platform), event.testId)
+    if c.status in {tsPassed, tsFailed, tsSkipped, tsErrored} and
+        not c.unfinished:
+      return false
   if event.eventId.len > 0: run.lastEventId = event.eventId
   if event.runner.len > 0 and run.runner.len == 0: run.runner = event.runner
   if event.testId.len > 0 and event.kind != tekDiagnostic:
@@ -652,6 +668,7 @@ proc applyTestRunEvent*(state: var TestRunState; event: TestRunEvent): bool =
     if run.state == prsQueued: run.state = prsRunning
     var c = state.cellFor(p, event.testId)
     c.status = tsRunning
+    c.unfinished = false
     state.cells[cellKey(c.platform, c.testId)] = c
   of tekOutput:
     var c = state.cellFor(p, event.testId)
@@ -666,6 +683,7 @@ proc applyTestRunEvent*(state: var TestRunState; event: TestRunEvent): bool =
     var c = state.cellFor(p, event.testId)
     c.status = statusOf(event.status)
     c.unreached = false   # a late result is the test's own
+    c.unfinished = false
     c.reused = event.reused and c.status == tsPassed
     if c.reused:
       # Not run: a certificate proved it. No duration, whatever was sent.
@@ -699,12 +717,18 @@ proc applyTestRunEvent*(state: var TestRunState; event: TestRunEvent): bool =
           c.status = tsCancelled
     else:
       run.state = prsFinished
-      # A test the run asked for and never reached (no event of it arrived)
-      # did not run: it is `not run`, with why, never left `queued`.
+      # A finished run leaves no test queued or running. A test the run asked
+      # for and never reached (no event of it arrived) did not run: it is
+      # `not run`, with why. A test that started and never finished (its
+      # runner stopped mid-test) is `errored`, with why.
       for k, c in state.cells.mpairs:
-        if c.platform == key and c.status == tsQueued:
+        if c.platform != key: continue
+        if c.status == tsQueued:
           c.status = tsNotRun
           c.unreached = true
+        elif c.status == tsRunning:
+          c.status = tsErrored
+          c.unfinished = true
     # A recording started and never created, or one the run asked for and
     # never got, was not kept (the Test Results pane's discarded state).
     let wanted = state.record

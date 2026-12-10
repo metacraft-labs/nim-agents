@@ -267,6 +267,8 @@ suite "the reducer":
               started(Linux, Tests[1]), started(Mac, Tests[0]),
               ev("run-finished", Linux, %*{"cancelled": {"reason": "operator"}}))
     check run.statuses(Linux) == @["passed", "cancelled", "cancelled", "cancelled"]
+    # The started test is cancelled, never made errored by the end.
+    check not run.cell(platformKey(Linux), Tests[1]).unfinished
     check run.platformRuns[0].state == prsCancelled
     check run.platformRuns[0].cancelReason == "operator"
     # The other platform is untouched.
@@ -525,8 +527,9 @@ suite "a platform run that ends without reaching a test":
     run.apply(ev("run-started", Linux), finished(Linux, Tests[0], "passed"),
               started(Linux, Tests[1]), ev("run-finished", Linux))
     # Tests[2] and Tests[3] heard no event: not run, unreached. Tests[1]
-    # started, so it is not one of them.
-    check run.statuses(Linux) == @["passed", "running", "not-run", "not-run"]
+    # started, so it is not one of them: it never finished, so it is errored
+    # (unfinished), never left running.
+    check run.statuses(Linux) == @["passed", "errored", "not-run", "not-run"]
     check not run.cell(platformKey(Linux), Tests[0]).unreached
     check not run.cell(platformKey(Linux), Tests[1]).unreached
     check run.cell(platformKey(Linux), Tests[2]).unreached
@@ -536,8 +539,9 @@ suite "a platform run that ends without reaching a test":
     # The other platform, still queued, is untouched.
     check run.statuses(Mac) == @["queued", "queued", "queued", "queued"]
     check not run.cell(platformKey(Mac), Tests[2]).unreached
-    # Not run is no result: the counts hold only what ran.
-    check run.countsOf(platformKey(Linux)) == TestCounts(passed: 1)
+    # Not run is no result: the counts hold only what ran, the unfinished
+    # test as errored.
+    check run.countsOf(platformKey(Linux)) == TestCounts(passed: 1, errored: 1)
 
   test "a platform run that ends before its first event leaves every cell not run":
     var run = newRun()
@@ -548,6 +552,35 @@ suite "a platform run that ends without reaching a test":
     run.apply(ev("run-finished", Linux))
     check run.rollupOf(Tests[0]) == tsNotRun
     check not run.isActive
+
+  test "a platform run that finishes leaves no test running":
+    # A test that started and got no result before an ordinary run-finished
+    # (its runner crashed) is errored, not left running for good.
+    var run = newRun()
+    run.apply(ev("run-started", Linux), started(Linux, Tests[0]),
+              finished(Linux, Tests[1], "passed"), ev("run-finished", Linux))
+    check run.statuses(Linux) == @["errored", "passed", "not-run", "not-run"]
+    check run.rollupOf(Tests[0]) != tsRunning
+    # Its tooltip says why: the run ended before the test finished. It is not
+    # one the run never reached, and no other cell is unfinished.
+    check run.cell(platformKey(Linux), Tests[0]).unfinished
+    check not run.cell(platformKey(Linux), Tests[0]).unreached
+    check not run.cell(platformKey(Linux), Tests[1]).unfinished
+    check not run.cell(platformKey(Linux), Tests[2]).unfinished
+    check UnfinishedText == "The run on this platform ended before this test finished"
+
+  test "an unfinished test kept no recording the run asked for":
+    # Errored by its run's end, it is a failing test the run asked to record,
+    # and no recording came: the Test Results pane's discarded state.
+    var run = newRun(rmFailing)
+    run.apply(ev("run-started", Linux), started(Linux, Tests[0]),
+              ev("run-finished", Linux))
+    check run.cell(platformKey(Linux), Tests[0]).status == tsErrored
+    check run.cell(platformKey(Linux), Tests[0]).recording == recDiscarded
+    var plain = newRun()
+    plain.apply(ev("run-started", Linux), started(Linux, Tests[0]),
+                ev("run-finished", Linux))
+    check plain.cell(platformKey(Linux), Tests[0]).recording == recNone
 
   test "a cancelled run keeps its own cancelled, never not run":
     var run = newRun()
@@ -569,3 +602,31 @@ suite "a platform run that ends without reaching a test":
     check run.statuses(Linux) == @["passed", "queued", "queued", "failed"]
     check not run.cell(platformKey(Linux), Tests[1]).unreached
     check run.isActive
+
+  test "an unfinished test may run again once its platform starts again; a late result is the test's own":
+    var run = newRun()
+    run.apply(ev("run-started", Linux), started(Linux, Tests[0]),
+              started(Linux, Tests[1]), ev("run-finished", Linux))
+    check run.statuses(Linux) == @["errored", "errored", "not-run", "not-run"]
+    # A result that arrives after the end is kept, and is no longer unfinished.
+    run.apply(finished(Linux, Tests[1], "passed"))
+    check run.cell(platformKey(Linux), Tests[1]).status == tsPassed
+    check not run.cell(platformKey(Linux), Tests[1]).unfinished
+    # Started again, the platform queues its unreached tests; the unfinished
+    # one keeps the end's word until its test starts again, which it may:
+    # its errored was never the test's own result.
+    run.apply(ev("run-started", Linux))
+    check run.statuses(Linux) == @["errored", "passed", "queued", "queued"]
+    check run.cell(platformKey(Linux), Tests[0]).unfinished
+    run.apply(started(Linux, Tests[0]))
+    check run.cell(platformKey(Linux), Tests[0]).status == tsRunning
+    check not run.cell(platformKey(Linux), Tests[0]).unfinished
+    # A test that reported errored has its result: a start changes nothing.
+    run.apply(finished(Linux, Tests[2], "errored"))
+    check not run.applyTestRunEvent(started(Linux, Tests[2]))
+    check run.cell(platformKey(Linux), Tests[2]).status == tsErrored
+    # The next end makes a test still running errored again.
+    run.apply(ev("run-finished", Linux))
+    check run.statuses(Linux) == @["errored", "passed", "errored", "not-run"]
+    check run.cell(platformKey(Linux), Tests[0]).unfinished
+    check not run.cell(platformKey(Linux), Tests[2]).unfinished
