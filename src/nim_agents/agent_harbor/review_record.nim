@@ -38,7 +38,14 @@
 ## screen shows): one tier-1 card per authoritative requirement -- a
 ## `### <NS>-AREQ<n>` heading -- added, changed or removed in a hunk of a
 ## spec file, and one tier-2 card per changed governance file (`AGENTS.md`,
-## `CLAUDE.md`, `.ah/manager/**`, `.ah/autonomy.md`). Tier 3 is the
+## `CLAUDE.md`, `.ah/manager/**`, `.ah/autonomy.md`). Which requirement a
+## changed line belongs to is looked up in its spec file as a whole
+## (`WholeFile`) -- a removed line in the file before the change, an added
+## line in the file after it -- and never in the headings its hunk happens to
+## show: a hunk shows only a few lines around the change, and the heading git
+## prints after `@@` is the nearest heading of any level, if there is one. A
+## line whose file could not be read as a whole goes to a card that says its
+## requirement is unknown (`TierCard.requirementUnknown`). Tier 3 is the
 ## record's entries, one card per changed spec. An entry's `sections` never
 ## makes it a tier-1 card: the diff decides. A distilled update that a
 ## workspace holds back for the operator's approval is a *staged* tier-1 or
@@ -60,7 +67,7 @@
 ##
 ## Signal-free and app-agnostic; identical on the C and JS targets.
 
-import std/[algorithm, json, strutils]
+import std/[algorithm, json, options, strutils]
 import ./[initiatives, change_diff]
 
 type
@@ -108,6 +115,10 @@ type
     path*: string
     requirement*: string     ## tier 1: the requirement's id (`ACME-AREQ3`)
     heading*: string         ## tier 1: its heading line, without `###`
+    requirementUnknown*: bool
+      ## tier 1: the card holds a spec file's changed lines whose file was
+      ## not read whole, so which requirement they belong to is unknown
+      ## (`requirement` and `heading` ""; a view says `RequirementUnknownText`)
     change*: RequirementChange
     hunks*: seq[DiffHunk]    ## the hunks that touch it, for its inline diff
     origin*: string
@@ -159,6 +170,18 @@ type
     stagedCards*: seq[TierCard]
       ## the staged tier-1 and tier-2 cards the server holds (served only)
 
+  WholeFile* = object
+    ## A changed spec file read whole, from which tier 1 reads the
+    ## requirement of each changed line: `base`, the file the hunks' old line
+    ## numbers count in (a removed line's), and `resulting`, the file their
+    ## new line numbers count in (an added line's; "" for a deleted file, as
+    ## `base` is "" for an added one). A side that could not be read is
+    ## `none`.
+    path*: string
+      ## the file's path after the change, as the diff names it (a rename's
+      ## previous path matches too)
+    base*, resulting*: Option[string]
+
   ReviewTab* = enum
     ## The Changes panel's tabs, in the reviewer's order.
     rtSpecChanges = "Spec Changes"
@@ -183,6 +206,8 @@ const
   NoSpecChangesText* = "No spec changes in this scope."
   NoImplementationDetailsText* = "No implementation details in this scope."
   NoTestsText* = "No tests in this scope."
+  RequirementUnknownText* = "requirement unknown: the file was not read whole"
+    ## what a tier-1 card with `requirementUnknown` says in place of a heading
 
 # ---------------------------------------------------------------------------
 # Values
@@ -579,21 +604,117 @@ proc isGovernanceFile*(path: string): bool =
     "/.ah/manager/" in path or path == ".ah/autonomy.md" or
     path.endsWith("/.ah/autonomy.md")
 
-proc cardIndex(cards: var seq[TierCard]; path, id, heading: string): int =
-  ## The index of the tier-1 card for requirement `id`, added when new.
+proc wholeFile*(path, base, resulting: string): WholeFile =
+  ## A changed spec file read whole on both sides of the change.
+  WholeFile(path: path, base: some(base), resulting: some(resulting))
+
+type
+  LineRequirement = object
+    ## The requirement whose section holds one line of a spec file.
+    id, heading: string   ## "" for a line outside every requirement
+    headingLine: bool     ## the line is the requirement's own heading
+
+proc atxHeadingLevel(line: string): int =
+  ## The level of an ATX heading line -- one to six `#` after at most three
+  ## spaces, then a space, a tab or the line's end -- and 0 for any other
+  ## line (`#tag`, or a line indented four spaces, which is code).
+  var i = 0
+  while i < line.len and i < 3 and line[i] == ' ': inc i
+  var n = 0
+  while i + n < line.len and line[i + n] == '#': inc n
+  if n == 0 or n > 6: return 0
+  if i + n < line.len and line[i + n] notin {' ', '\t'}: return 0
+  n
+
+proc fenceOf(line: string): tuple[ch: char, n: int, rest: string] =
+  ## A code fence's marker -- three or more backticks or tildes after at
+  ## most three spaces -- and what follows it; `n` 0 for any other line.
+  var i = 0
+  while i < line.len and i < 3 and line[i] == ' ': inc i
+  if i >= line.len or line[i] notin {'`', '~'}: return
+  var n = 0
+  while i + n < line.len and line[i + n] == line[i]: inc n
+  if n >= 3: result = (line[i], n, line[i + n .. ^1])
+
+proc requirementSections(lines: openArray[string]): seq[LineRequirement] =
+  ## For each line of a spec file, the requirement it stands under: the last
+  ## `### <NS>-AREQ<n>` heading above it, unless a `#`, `##` or `###`
+  ## heading comes between them (a `####` or deeper heading does not end a
+  ## requirement). A line inside a fenced code block is never a heading.
+  var current: LineRequirement
+  var fence: tuple[ch: char, n: int]   # the open fence's marker; n 0 if none
+  for line in lines:
+    let f = fenceOf(line)
+    if fence.n > 0:
+      # A run of the opening character, at least as long, with nothing
+      # after it, closes the block.
+      if f.ch == fence.ch and f.n >= fence.n and f.rest.strip.len == 0:
+        fence = ('\0', 0)
+    elif f.n > 0 and not (f.ch == '`' and '`' in f.rest):
+      fence = (f.ch, f.n)
+    else:
+      let level = atxHeadingLevel(line)
+      let h = requirementHeading(line)
+      if level == 3 and h.ok:
+        current = LineRequirement(id: h.id, heading: h.heading)
+        result.add LineRequirement(id: h.id, heading: h.heading,
+                                   headingLine: true)
+        continue
+      if level in 1 .. 3: current = LineRequirement()
+    result.add current
+
+proc fileLines(text: string): seq[string] =
+  ## A file's lines as a hunk numbers them from 1: split at every line end,
+  ## as `parseUnifiedDiff` splits a diff, without the empty piece after the
+  ## last one.
+  result = text.splitLines
+  if text.len == 0 or text[^1] in {'\n', '\r'}: result.setLen(result.len - 1)
+
+proc holds(lines: openArray[string]; number: int; text: string): bool =
+  number >= 1 and number <= lines.len and lines[number - 1] == text
+
+proc headingOf(sections: openArray[LineRequirement]; id: string): string =
+  ## The heading line of requirement `id` in a file's sections; "" if absent.
+  for r in sections:
+    if r.headingLine and r.id == id: return r.heading
+
+proc cardIndex(cards: var seq[TierCard]; path, id: string): int =
+  ## The index of the tier-1 card for requirement `id` ("" for the card of
+  ## lines whose requirement is unknown), added when new.
   for i, c in cards:
     if c.requirement == id: return i
   cards.add TierCard(tier: stRequirement, path: path, requirement: id,
-                     heading: heading)
+                     requirementUnknown: id.len == 0)
   cards.high
 
-proc extractTierCards*(diff: ChangeDiff;
+proc extractTierCards*(diff: ChangeDiff; files: openArray[WholeFile] = [];
                        specRoots: openArray[string] = DefaultSpecRoots): seq[TierCard] =
-  ## The tier-1 cards (one per requirement heading a spec hunk adds, changes
-  ## or removes, in the diff's order) followed by the tier-2 cards (one per
-  ## changed governance file). A requirement whose heading line is only
-  ## added is `rcAdded`, only removed `rcRemoved`; a heading on both sides,
-  ## or a changed line under an unchanged heading, is `rcModified`.
+  ## The tier-1 cards (one per requirement a spec file's hunks add, change or
+  ## remove a line of, in the diff's order) followed by the tier-2 cards (one
+  ## per changed governance file).
+  ##
+  ## Each added or removed line is looked up in its spec file as a whole, as
+  ## `files` gives it: a removed line by its number in the file before the
+  ## change, an added line by its number in the file after it. The line
+  ## belongs to the requirement it stands under there (`requirementSections`:
+  ## up to the next `#`, `##` or `###` heading; `####` and deeper stay inside;
+  ## a `#` line in fenced code is no heading); a line under no requirement
+  ## makes no card. What the hunk shows -- its context lines, or the heading
+  ## git names after `@@` -- is never used.
+  ##
+  ## A side of a file counts as read only when `files` gives it and its lines
+  ## match every line the hunks number in it, text for text. The changed
+  ## lines of a side that does not count -- and, in a file `mergeBaseRelative`
+  ## joined from both diffs, the committed hunks' added lines and the working
+  ## tree's removed lines, which are numbered in the committed file between
+  ## the two -- go to one card per file whose requirement is unknown
+  ## (`requirementUnknown`); no heading guesses theirs.
+  ##
+  ## A requirement whose heading line is only added is `rcAdded`, only
+  ## removed `rcRemoved`, otherwise `rcModified`; its card's heading is the
+  ## resulting file's, else the base file's. A card whose requirement is
+  ## unknown has its file's change: `rcAdded` for an added file, `rcRemoved`
+  ## for a deleted one, otherwise `rcModified`.
   var governance: seq[TierCard]
   for file in diff.files:
     if file.path.isGovernanceFile or file.oldPath.isGovernanceFile:
@@ -604,40 +725,80 @@ proc extractTierCards*(diff: ChangeDiff;
                                        else: rcModified))
     if not (file.path.isSpecFile(specRoots) or file.oldPath.isSpecFile(specRoots)):
       continue
+    var whole = WholeFile()   # neither side read
+    block find:
+      for p in [file.path, file.oldPath]:
+        for w in files:
+          if p.len > 0 and w.path == p:
+            whole = w
+            break find
+    # Both diffs of a joined file (`mergeBaseRelative`) number lines in the
+    # committed state between them: the committed hunks' new side and the
+    # working tree's old side, which is neither file.
+    var committed, uncommitted = false
+    for h in file.hunks:
+      if h.origin == coCommitted: committed = true
+      if h.origin == coUncommitted: uncommitted = true
+    let joined = committed and uncommitted
+    var baseRead = whole.base.isSome
+    var resultingRead = whole.resulting.isSome
+    let base = if baseRead: fileLines(whole.base.get) else: newSeq[string]()
+    let resulting =
+      if resultingRead: fileLines(whole.resulting.get) else: newSeq[string]()
+    for h in file.hunks:
+      let oldInBase = not (joined and h.origin == coUncommitted)
+      let newInResulting = not (joined and h.origin == coCommitted)
+      for l in h.lines:
+        if l.kind in {dlContext, dlRemoved} and oldInBase and
+            not base.holds(l.oldLine, l.text):
+          baseRead = false
+        if l.kind in {dlContext, dlAdded} and newInResulting and
+            not resulting.holds(l.newLine, l.text):
+          resultingRead = false
+    let baseSections =
+      if baseRead: requirementSections(base)
+      else: newSeq[LineRequirement]()
+    let resultingSections =
+      if resultingRead: requirementSections(resulting)
+      else: newSeq[LineRequirement]()
     var cards: seq[TierCard]
-    var added, removed, body: seq[string]   # requirement ids
+    var added, removed: seq[string]   # ids whose heading line is added, removed
     for hunk in file.hunks:
-      # The requirement a line belongs to: the last heading seen, seeded by
-      # the heading git prints after `@@` when the hunk starts inside one
-      # (with a `diff=markdown` attribute). Without that, the lines of a hunk
-      # before its first heading belong to no requirement.
-      var current = requirementHeading(hunk.section)
+      let oldInBase = not (joined and hunk.origin == coUncommitted)
+      let newInResulting = not (joined and hunk.origin == coCommitted)
       var touched: seq[int]
       for line in hunk.lines:
-        let h = requirementHeading(line.text)
-        if line.text.strip.startsWith("#"): current = h
-        var at = -1
-        if h.ok:
-          at = cardIndex(cards, file.path, h.id, h.heading)
-          case line.kind
-          of dlAdded: added.add h.id
-          of dlRemoved: removed.add h.id
-          else: discard
-        elif line.kind in {dlAdded, dlRemoved} and current.ok:
-          at = cardIndex(cards, file.path, current.id, current.heading)
-          body.add current.id
-        if at >= 0 and at notin touched: touched.add at
+        if line.kind notin {dlAdded, dlRemoved}: continue
+        let isAdded = line.kind == dlAdded
+        let read = if isAdded: resultingRead and newInResulting
+                   else: baseRead and oldInBase
+        var id = ""   # the card of lines whose requirement is unknown
+        if read:
+          let r = if isAdded: resultingSections[line.newLine - 1]
+                  else: baseSections[line.oldLine - 1]
+          if r.id.len == 0: continue   # outside every requirement
+          id = r.id
+          if r.headingLine:
+            if isAdded: added.add id else: removed.add id
+        let at = cards.cardIndex(file.path, id)
+        if at notin touched: touched.add at
       for at in touched: cards[at].hunks.add hunk
     for c in cards.mitems:
+      if c.requirementUnknown:
+        c.change = (case file.status
+                    of csAdded: rcAdded
+                    of csDeleted: rcRemoved
+                    else: rcModified)
+        continue
+      c.heading = resultingSections.headingOf(c.requirement)
+      if c.heading.len == 0: c.heading = baseSections.headingOf(c.requirement)
       let a = c.requirement in added
       let r = c.requirement in removed
       c.change =
         if a and not r: rcAdded
         elif r and not a: rcRemoved
         else: rcModified
-    for c in cards:
-      if c.requirement in added or c.requirement in removed or c.requirement in body:
-        result.add c
+    result.add cards
   result.add governance
 
 proc specChangesFromDiff*(diff: ChangeDiff;
@@ -677,15 +838,17 @@ proc keySourcePaths*(milestones: openArray[ReviewMilestone]): seq[string] =
 proc specCards*(milestones: openArray[ReviewMilestone]; diff: ChangeDiff;
                 hasPlan = true;
                 specRoots: openArray[string] = DefaultSpecRoots;
-                staged: openArray[TierCard] = []): seq[SpecCard] =
+                staged: openArray[TierCard] = [];
+                files: openArray[WholeFile] = []): seq[SpecCard] =
   ## The Spec Changes tab, in its tiers: the requirement cards the diff
   ## yields and the staged requirement cards, the governance cards the diff
   ## yields and the staged governance cards, then one card per entry of the
   ## milestones in scope -- or, for a task with no plan, per spec file the
-  ## diff changes. Tiers 1 and 2 come from the diff (and the served staged
-  ## cards) alone: an entry naming a requirement in its `sections` stays a
-  ## tier-3 card.
-  let fromDiff = extractTierCards(diff, specRoots)
+  ## diff changes. Tiers 1 and 2 come from the diff, with its changed spec
+  ## files read whole (`files`, as `extractTierCards` reads them), and the
+  ## served staged cards alone: an entry naming a requirement in its
+  ## `sections` stays a tier-3 card.
+  let fromDiff = extractTierCards(diff, files, specRoots)
   for tier in [stRequirement, stGovernance]:
     for c in fromDiff:
       if c.tier == tier: result.add SpecCard(tier: tier, fromDiff: c)

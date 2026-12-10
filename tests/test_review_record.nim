@@ -1,10 +1,10 @@
 ## The review record of nim-agents: a plan's spec changes, tests,
 ## implementation details and key source files read from its milestones
-## file, the approval grammar, the tiers read from the change's diff, and the
-## tabs. Every input is an invented plan or `git diff` text written out
-## here; no fake or mock is involved.
+## file, the approval grammar, the tiers read from the change's diff and its
+## spec files read whole, and the tabs. Every input is an invented plan, spec
+## file or `git diff` text written out here; no fake or mock is involved.
 
-import std/[json, unittest]
+import std/[json, options, strutils, unittest]
 import nim_agents/agent_harbor/[review_record, change_diff, initiatives]
 
 const Plan = """
@@ -198,6 +198,40 @@ diff --git a/src/README.md b/src/README.md
  x
 +### ORB-AREQ8 Not a spec
 """
+
+proc numberedFile(count: int; lines: openArray[(int, string)]): string =
+  ## A file of `count` lines: `filler <n>` at each number `lines` leaves out.
+  var all: seq[string]
+  for n in 1 .. count: all.add "filler " & $n
+  for (n, text) in lines: all[n - 1] = text
+  all.join("\n") & "\n"
+
+# `specs/Propagator.md` on each side of `SpecDiff`, read whole: every line
+# its hunks show at its number. ORB-AREQ3 holds lines 10-13; ORB-AREQ2 (in
+# the base) and ORB-AREQ7 (in the result) run from line 14 to ORB-AREQ5's
+# heading; `## Notes` ends ORB-AREQ5; ORB-AREQ4 ends at `## Background`.
+const PropagatorShared = [
+  (1, "# Propagator"), (2, ""), (3, "## Requirements"),
+  (10, "### ORB-AREQ3 Steps are counted"), (11, ""), (13, ""), (15, ""),
+  (38, "### ORB-AREQ5 Bounded steps"), (39, ""), (40, "Steps are bounded."),
+  (42, "## Notes"), (61, "## Background")]
+let
+  PropagatorBase = numberedFile(62, @PropagatorShared & @[
+    (12, "The propagator counts its steps."), (14, "### ORB-AREQ2 The old rule"),
+    (16, "Removed."), (41, "At most 10 per tick."), (60, "### ORB-AREQ4 Old title"),
+    (62, "An unrelated paragraph.")])
+  PropagatorResult = numberedFile(62, @PropagatorShared & @[
+    (12, "The propagator counts every step, including rejected ones."),
+    (14, "### ORB-AREQ7 Steps are reported"), (16, "Telemetry reports the step count."),
+    (41, "At most 12 per tick."), (60, "### ORB-AREQ4 New title"),
+    (62, "A changed unrelated paragraph.")])
+  PropagatorFiles = @[wholeFile("specs/Propagator.md", PropagatorBase, PropagatorResult)]
+
+proc tier1(cards: openArray[TierCard]): seq[(string, RequirementChange, int)] =
+  ## The tier-1 cards as (requirement, change, number of hunks); "" for a
+  ## card whose requirement is unknown.
+  for c in cards:
+    if c.tier == stRequirement: result.add (c.requirement, c.change, c.hunks.len)
 
 proc states(changes: openArray[SpecChange]): seq[ApprovalState] =
   for c in changes: result.add c.approval.state
@@ -403,7 +437,7 @@ suite "reading a plan's review record":
 
 suite "tiers 1 and 2, from the diff":
   let diff = parseUnifiedDiff(SpecDiff)
-  let cards = extractTierCards(diff)
+  let cards = extractTierCards(diff, PropagatorFiles)
 
   test "one tier-1 card per requirement the diff adds, changes or removes":
     var tier1: seq[(string, RequirementChange)]
@@ -413,9 +447,23 @@ suite "tiers 1 and 2, from the diff":
                      ("ORB-AREQ2", rcRemoved), ("ORB-AREQ5", rcModified),
                      ("ORB-AREQ4", rcModified)]
     check cards[1].heading == "ORB-AREQ7 Steps are reported"
+    check cards[2].heading == "ORB-AREQ2 The old rule"
+    # A retitled requirement's card has its heading in the resulting file.
+    check cards[4].heading == "ORB-AREQ4 New title"
     check cards[0].path == "specs/Propagator.md"
     check cards[0].hunks.len == 1
     check cards[3].hunks[0].section == "### ORB-AREQ5 Bounded steps"
+    for c in cards: check not c.requirementUnknown
+
+  test "with no spec file read whole, one card says its requirement is unknown":
+    # The hunks show ORB-AREQ3's heading and name ORB-AREQ5's after `@@`;
+    # neither places a line.
+    let unknown = extractTierCards(diff)
+    check unknown.tier1 == @[("", rcModified, 3)]
+    check unknown[0].requirementUnknown
+    check (unknown[0].path, unknown[0].heading) == ("specs/Propagator.md", "")
+    check unknown[1 .. ^1] == cards[5 .. ^1]   # tier 2 is the same
+    check RequirementUnknownText == "requirement unknown: the file was not read whole"
 
   test "an entry's sections never make a tier-1 card; the diff decides":
     # The record's first entry names ORB-AREQ9 in its sections; the diff
@@ -426,7 +474,7 @@ suite "tiers 1 and 2, from the diff":
       check c.requirement != "ORB-AREQ9"
     # The tab's cards: the entry stays a tier-3 card, and no tier-1 card
     # names the requirement only its sections mention.
-    let tab = specCards(record.milestones[0 .. 0], diff)
+    let tab = specCards(record.milestones[0 .. 0], diff, files = PropagatorFiles)
     var tiers: seq[(SpecTier, string)]
     for c in tab:
       tiers.add (c.tier, if c.tier == stSpec: c.entry.spec
@@ -439,9 +487,13 @@ suite "tiers 1 and 2, from the diff":
                      (stSpec, "specs/Propagator.md"), (stSpec, "specs/Telemetry.md"),
                      (stSpec, "specs/Glossary.md"), (stSpec, "specs/Units.md")]
     # With no plan, tier 3 is the diff's changed spec files.
-    let noPlan = specCards([], diff, hasPlan = false)
+    let noPlan = specCards([], diff, hasPlan = false, files = PropagatorFiles)
     check noPlan.len == cards.len + 1
     check noPlan[^1].entry.spec == "specs/Propagator.md"
+    # Without the files, tier 1 is the one card whose requirement is unknown.
+    let unread = specCards([], diff, hasPlan = false)
+    check unread.len == 1 + 2 + 1
+    check unread[0].fromDiff.requirementUnknown
 
   test "a requirement heading outside the spec roots, or text under another heading":
     for c in cards:
@@ -475,6 +527,376 @@ suite "tiers 1 and 2, from the diff":
     check fromDiff[0].approval.state == apUnstructured
     check specChangesFromDiff(diff, ["docs/"]).specs == @["docs/AGENTS-guide.md"]
 
+# The reproducer: `specs/Auth.md` holds one requirement, a `#### Rationale`
+# sub-heading inside it and 80 lines of body. Its `git diff` (git 2.43) edits
+# a line under the sub-heading and one 78 lines below the requirement's
+# heading: once with git's default function context, which names the body
+# line before each hunk, and once with `*.md diff=markdown`, which names the
+# nearest heading of any level -- the sub-heading. Neither names the
+# requirement. The control edits the line right below the heading, which its
+# hunk shows.
+proc authSpec(edits: openArray[(string, string)] = []): string =
+  var lines = @["# Auth", "", "### AUTH-AREQ7 Sessions expire"]
+  for n in 1 .. 80:
+    if n == 17: lines.add "#### Rationale"
+    lines.add "para line " & $n
+  for (was, now) in edits: lines[lines.find(was)] = now
+  lines.join("\n") & "\n"
+
+let
+  AuthBase = authSpec()
+  AuthResult = authSpec([("para line 20", "para line 20, edited under the sub-heading"),
+                         ("para line 78", "para line 78, edited far below the heading")])
+  AuthNear = authSpec([("para line 1", "para line 1, edited right below the heading")])
+  AuthFiles = @[wholeFile("specs/Auth.md", AuthBase, AuthResult)]
+  NewSpec = "# New\n\n### NEW-AREQ1 Fresh\nBody.\n"
+  MixedBase = "# Mixed\n### MIX-AREQ1 First\none\n### MIX-AREQ2 Second\ntwo\n"
+  MixedResult = "# Mixed\n### MIX-AREQ3 Third\nthree\n### MIX-AREQ1 First\n" &
+    "one, committed\n### MIX-AREQ2 Second\ntwo, uncommitted\n"
+  FenceBase = "# Fence\n### FEN-AREQ1 The real requirement\nText.\n```md\n" &
+    "### FEN-AREQ2 An example inside a fence\n```\nAfter the example.\n"
+  FenceResult = FenceBase.replace("After the example.", "After the example, edited.")
+
+# `git diff` output (git 2.43): the reproducer's three; `-U0` hunks of a spec
+# with fenced code, sub-headings and headings that end a section (and the
+# file on each side); a new spec file and that one deleted; one file's
+# committed and working-tree diffs, which `mergeBaseRelative` joins; a `-U1`
+# markdown-driver hunk whose function context is a heading in fenced code.
+const
+  AuthPlainDiff = """
+diff --git a/specs/Auth.md b/specs/Auth.md
+index a0a12b3..7104ec8 100644
+--- a/specs/Auth.md
++++ b/specs/Auth.md
+@@ -21,7 +21,7 @@ para line 16
+ para line 17
+ para line 18
+ para line 19
+-para line 20
++para line 20, edited under the sub-heading
+ para line 21
+ para line 22
+ para line 23
+@@ -79,6 +79,6 @@ para line 74
+ para line 75
+ para line 76
+ para line 77
+-para line 78
++para line 78, edited far below the heading
+ para line 79
+ para line 80
+"""
+  AuthMarkdownDiff = """
+diff --git a/specs/Auth.md b/specs/Auth.md
+index a0a12b3..7104ec8 100644
+--- a/specs/Auth.md
++++ b/specs/Auth.md
+@@ -21,7 +21,7 @@ #### Rationale
+ para line 17
+ para line 18
+ para line 19
+-para line 20
++para line 20, edited under the sub-heading
+ para line 21
+ para line 22
+ para line 23
+@@ -79,6 +79,6 @@ #### Rationale
+ para line 75
+ para line 76
+ para line 77
+-para line 78
++para line 78, edited far below the heading
+ para line 79
+ para line 80
+"""
+  AuthNearDiff = """
+diff --git a/specs/Auth.md b/specs/Auth.md
+index a0a12b3..f9042f5 100644
+--- a/specs/Auth.md
++++ b/specs/Auth.md
+@@ -1,7 +1,7 @@
+ # Auth
+ 
+ ### AUTH-AREQ7 Sessions expire
+-para line 1
++para line 1, edited right below the heading
+ para line 2
+ para line 3
+ para line 4
+"""
+  SectionsDiff = """
+diff --git a/specs/Sections.md b/specs/Sections.md
+index 066983f..b2f9023 100644
+--- a/specs/Sections.md
++++ b/specs/Sections.md
+@@ -8 +8 @@ Intro.
+-### SEC-AREQ9 nor is this, inside the fence
++### SEC-AREQ9 nor is this, inside the fence (edited)
+@@ -12 +12 @@ Intro.
+-## nor this, inside a tilde fence
++## nor this, inside a tilde fence (edited)
+@@ -14 +14 @@ Intro.
+-After the fences.
++After the fences, edited.
+@@ -19 +19 @@ Before the detail.
+-Deep in the detail.
++Deep in the detail, edited.
+@@ -21 +21 @@ Deep in the detail.
+-Under a heading of the same level.
++Under a heading of the same level, edited.
+@@ -23 +23 @@ Under a heading of the same level.
+-Second body.
++Second body, edited.
+@@ -25 +25 @@ Second body.
+-Under a higher heading.
++Under a higher heading, edited.
+"""
+  SectionsBase = """
+# Sections
+
+### SEC-AREQ1 Fenced code stays inside
+Intro.
+
+```sh
+# a shell comment is not a heading
+### SEC-AREQ9 nor is this, inside the fence
+```
+
+~~~
+## nor this, inside a tilde fence
+~~~
+After the fences.
+#tag is not a heading
+    # indented four spaces: code
+Before the detail.
+#### Detail
+Deep in the detail.
+### Notes
+Under a heading of the same level.
+### SEC-AREQ2 Second
+Second body.
+## Background
+Under a higher heading.
+"""
+  SectionsResult = """
+# Sections
+
+### SEC-AREQ1 Fenced code stays inside
+Intro.
+
+```sh
+# a shell comment is not a heading
+### SEC-AREQ9 nor is this, inside the fence (edited)
+```
+
+~~~
+## nor this, inside a tilde fence (edited)
+~~~
+After the fences, edited.
+#tag is not a heading
+    # indented four spaces: code
+Before the detail.
+#### Detail
+Deep in the detail, edited.
+### Notes
+Under a heading of the same level, edited.
+### SEC-AREQ2 Second
+Second body, edited.
+## Background
+Under a higher heading, edited.
+"""
+  AddedDeletedDiff = """
+diff --git a/specs/New.md b/specs/New.md
+new file mode 100644
+index 0000000..d711baf
+--- /dev/null
++++ b/specs/New.md
+@@ -0,0 +1,4 @@
++# New
++
++### NEW-AREQ1 Fresh
++Body.
+diff --git a/specs/Sections.md b/specs/Sections.md
+deleted file mode 100644
+index 066983f..0000000
+--- a/specs/Sections.md
++++ /dev/null
+@@ -1,25 +0,0 @@
+-# Sections
+-
+-### SEC-AREQ1 Fenced code stays inside
+-Intro.
+-
+-```sh
+-# a shell comment is not a heading
+-### SEC-AREQ9 nor is this, inside the fence
+-```
+-
+-~~~
+-## nor this, inside a tilde fence
+-~~~
+-After the fences.
+-#tag is not a heading
+-    # indented four spaces: code
+-Before the detail.
+-#### Detail
+-Deep in the detail.
+-### Notes
+-Under a heading of the same level.
+-### SEC-AREQ2 Second
+-Second body.
+-## Background
+-Under a higher heading.
+"""
+  MixedCommittedDiff = """
+diff --git a/specs/Mixed.md b/specs/Mixed.md
+index f10e249..0cb207e 100644
+--- a/specs/Mixed.md
++++ b/specs/Mixed.md
+@@ -3 +3 @@
+-one
++one, committed
+"""
+  MixedUncommittedDiff = """
+diff --git a/specs/Mixed.md b/specs/Mixed.md
+index 0cb207e..41580df 100644
+--- a/specs/Mixed.md
++++ b/specs/Mixed.md
+@@ -1,0 +2,2 @@
++### MIX-AREQ3 Third
++three
+@@ -5 +7 @@ one, committed
+-two
++two, uncommitted
+"""
+  FenceDiff = """
+diff --git a/specs/Fence.md b/specs/Fence.md
+index d4e51a3..d51a3b9 100644
+--- a/specs/Fence.md
++++ b/specs/Fence.md
+@@ -6,2 +6,2 @@ ### FEN-AREQ2 An example inside a fence
+ ```
+-After the example.
++After the example, edited.
+"""
+
+suite "a changed line's requirement, from the spec file read whole":
+  test "an edit far below its requirement's heading, and one under its sub-heading":
+    let diff = parseUnifiedDiff(AuthPlainDiff)
+    check diff.files[0].hunks.len == 2
+    check diff.files[0].hunks[0].section == "para line 16"
+    check diff.files[0].hunks[1].section == "para line 74"
+    let cards = extractTierCards(diff, AuthFiles)
+    check cards.tier1 == @[("AUTH-AREQ7", rcModified, 2)]
+    check cards[0].heading == "AUTH-AREQ7 Sessions expire"
+    check cards[0].path == "specs/Auth.md"
+    check not cards[0].requirementUnknown
+
+  test "the same edits under diff=markdown, whose function context is the sub-heading":
+    let diff = parseUnifiedDiff(AuthMarkdownDiff)
+    check diff.files[0].hunks[0].section == "#### Rationale"
+    check diff.files[0].hunks[1].section == "#### Rationale"
+    let cards = extractTierCards(diff, AuthFiles)
+    check cards.tier1 == @[("AUTH-AREQ7", rcModified, 2)]
+    check cards[0].heading == "AUTH-AREQ7 Sessions expire"
+
+  test "control: the line right below the heading":
+    let cards = extractTierCards(parseUnifiedDiff(AuthNearDiff),
+                                 [wholeFile("specs/Auth.md", AuthBase, AuthNear)])
+    check cards.tier1 == @[("AUTH-AREQ7", rcModified, 1)]
+
+  test "a file not read whole: one card that says its requirement is unknown":
+    # Never one the hunk's headings place: not even the control's, whose
+    # hunk shows the requirement's heading.
+    for text in [AuthPlainDiff, AuthMarkdownDiff, AuthNearDiff]:
+      let diff = parseUnifiedDiff(text)
+      let cards = extractTierCards(diff)
+      check cards.tier1 == @[("", rcModified, diff.files[0].hunks.len)]
+      check cards[0].requirementUnknown
+      check (cards[0].path, cards[0].heading) == ("specs/Auth.md", "")
+    # Each side on its own: the base places the removed line, and the added
+    # line, whose resulting file is not read, goes to the unknown card.
+    let baseOnly = extractTierCards(parseUnifiedDiff(AuthNearDiff),
+      [WholeFile(path: "specs/Auth.md", base: some(AuthBase))])
+    check baseOnly.tier1 == @[("AUTH-AREQ7", rcModified, 1), ("", rcModified, 1)]
+    check baseOnly[1].requirementUnknown
+    # A file the diff does not change is not read for it.
+    check extractTierCards(parseUnifiedDiff(AuthNearDiff),
+                           [wholeFile("specs/Other.md", AuthBase, AuthNear)]).tier1 ==
+      @[("", rcModified, 1)]
+
+  test "a file that does not hold the lines its hunks number was not read whole":
+    # The resulting file one line off: its added lines' requirement is
+    # unknown, and the base still places the removed lines.
+    let shifted = "# Preface\n" & AuthResult
+    let cards = extractTierCards(parseUnifiedDiff(AuthPlainDiff),
+                                 [wholeFile("specs/Auth.md", AuthBase, shifted)])
+    check cards.tier1 == @[("AUTH-AREQ7", rcModified, 2), ("", rcModified, 2)]
+    # The base given for the result: its added lines' text differs.
+    check extractTierCards(parseUnifiedDiff(AuthPlainDiff),
+                           [wholeFile("specs/Auth.md", AuthBase, AuthBase)]).tier1 ==
+      @[("AUTH-AREQ7", rcModified, 2), ("", rcModified, 2)]
+
+  test "a section ends at the next heading of the same or a higher level":
+    # Its sub-heading stays inside it; a `#` line in fenced code (backticks
+    # or tildes), `#tag` and a line indented four spaces are no headings, so
+    # SEC-AREQ9, inside a fence, is no requirement. Lines under `### Notes`
+    # and `## Background` belong to none and make no card.
+    let cards = extractTierCards(parseUnifiedDiff(SectionsDiff),
+                                 [wholeFile("specs/Sections.md", SectionsBase, SectionsResult)])
+    check cards.tier1 == @[("SEC-AREQ1", rcModified, 4), ("SEC-AREQ2", rcModified, 1)]
+    var fenced: seq[int]
+    for h in cards[0].hunks: fenced.add h.newStart
+    check fenced == @[8, 12, 14, 19]
+    check cards[1].heading == "SEC-AREQ2 Second"
+
+  test "a heading the hunk names never places a line, one in fenced code included":
+    # git's markdown driver names the nearest line that looks like a
+    # heading, in fenced code too; the file read whole says the line is
+    # FEN-AREQ1's.
+    let diff = parseUnifiedDiff(FenceDiff)
+    check diff.files[0].hunks[0].section == "### FEN-AREQ2 An example inside a fence"
+    check extractTierCards(diff, [wholeFile("specs/Fence.md", FenceBase, FenceResult)]).tier1 ==
+      @[("FEN-AREQ1", rcModified, 1)]
+
+  test "an added and a deleted spec file":
+    let diff = parseUnifiedDiff(AddedDeletedDiff)
+    let cards = extractTierCards(diff, [wholeFile("specs/New.md", "", NewSpec),
+                                        wholeFile("specs/Sections.md", SectionsBase, "")])
+    check cards.tier1 == @[("NEW-AREQ1", rcAdded, 1), ("SEC-AREQ1", rcRemoved, 1),
+                           ("SEC-AREQ2", rcRemoved, 1)]
+    check cards[0].heading == "NEW-AREQ1 Fresh"
+    check cards[1].heading == "SEC-AREQ1 Fenced code stays inside"
+    # Not read whole: each file's card has the file's own change.
+    let unread = extractTierCards(diff)
+    check unread.tier1 == @[("", rcAdded, 1), ("", rcRemoved, 1)]
+    check (unread[0].path, unread[1].path) == ("specs/New.md", "specs/Sections.md")
+
+  test "a file joined from both diffs: lines numbered between them are unknown":
+    # The committed hunk's added line and the working tree's removed line are
+    # numbered in the committed file, which is neither the base nor the
+    # result; the other two are placed.
+    let joined = mergeBaseRelative(parseUnifiedDiff(MixedCommittedDiff),
+                                   parseUnifiedDiff(MixedUncommittedDiff))
+    check joined.files[0].origin == coBoth
+    let cards = extractTierCards(joined, [wholeFile("specs/Mixed.md", MixedBase, MixedResult)])
+    check cards.tier1 == @[("MIX-AREQ1", rcModified, 1), ("", rcModified, 2),
+                           ("MIX-AREQ3", rcAdded, 1), ("MIX-AREQ2", rcModified, 1)]
+    check cards[1].requirementUnknown
+    # Each diff alone is one diff of its own two files.
+    check extractTierCards(parseUnifiedDiff(MixedUncommittedDiff),
+                           [wholeFile("specs/Mixed.md", MixedBase.replace("one", "one, committed"),
+                                      MixedResult)]).tier1 ==
+      @[("MIX-AREQ3", rcAdded, 1), ("MIX-AREQ2", rcModified, 1)]
+
+  test "the Spec Changes tab reads the files its caller passes":
+    let diff = parseUnifiedDiff(AuthPlainDiff)
+    let read = specCards([], diff, hasPlan = false, files = AuthFiles)
+    check (read[0].tier, read[0].fromDiff.requirement) == (stRequirement, "AUTH-AREQ7")
+    let unread = specCards([], diff, hasPlan = false)
+    check (unread[0].tier, unread[0].fromDiff.requirementUnknown) == (stRequirement, true)
+    check read[^1].entry.spec == "specs/Auth.md"
+
 suite "tabs, scope and tests":
   let record = parseReviewRecord("p", Plan)
 
@@ -488,7 +910,7 @@ suite "tabs, scope and tests":
 
   test "counts, and the tab a panel opens on":
     let diff = parseUnifiedDiff(SpecDiff)
-    let cards = extractTierCards(diff)
+    let cards = extractTierCards(diff, PropagatorFiles)
     let all = record.scopeOf()
     let tabs = tabsOf(true)
     var counts: seq[int]
@@ -565,11 +987,12 @@ suite "the proposed served record":
     check r.stagedCards[1].change == rcAdded
     check r.stagedCards[1].origin == "operator-distilled"
     # Nothing read from a plan or a diff is staged.
+    for c in extractTierCards(parseUnifiedDiff(SpecDiff), PropagatorFiles): check not c.staged
     for c in extractTierCards(parseUnifiedDiff(SpecDiff)): check not c.staged
     let plan = parseReviewRecord("p", Plan)
     check plan.stagedCards.len == 0
     let tab = specCards(plan.milestones[0 .. 0], parseUnifiedDiff(SpecDiff),
-                        staged = r.stagedCards)
+                        staged = r.stagedCards, files = PropagatorFiles)
     var shape: seq[(SpecTier, bool, string)]
     for c in tab:
       shape.add (c.tier, c.fromDiff.staged,
