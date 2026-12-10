@@ -330,6 +330,47 @@ diff --git "a/caf\303\251.md" "b/caf\303\251.md"
     check diff.files.paths == @["notes/line\nbreak.md", "say \"hi\".md",
                                 "back\\slash.md", "caf\xC3\xA9.md"]
 
+  test "a quoted path's backspace, bell, carriage return, form feed and vertical tab":
+    # git writes these control characters as the C escapes \b \a \r \f \v
+    # (`core.quotePath`); each is read back as the character, never as the
+    # letter after the backslash. The diff is git's own, without its `index`
+    # lines.
+    let diff = parseUnifiedDiff("""
+diff --git "a/notes/back\bspace.md" "b/notes/back\bspace.md"
+--- "a/notes/back\bspace.md"
++++ "b/notes/back\bspace.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/notes/bell\a.md" "b/notes/bell\a.md"
+--- "a/notes/bell\a.md"
++++ "b/notes/bell\a.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/notes/carriage\rreturn.md" "b/notes/carriage\rreturn.md"
+--- "a/notes/carriage\rreturn.md"
++++ "b/notes/carriage\rreturn.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/notes/form\ffeed.md" "b/notes/form\ffeed.md"
+--- "a/notes/form\ffeed.md"
++++ "b/notes/form\ffeed.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/notes/vertical\vtab.md" "b/notes/moved\vtab.md"
+similarity index 100%
+rename from "notes/vertical\vtab.md"
+rename to "notes/moved\vtab.md"
+""")
+    check diff.files.paths == @["notes/back\bspace.md", "notes/bell\a.md",
+                                "notes/carriage\rreturn.md",
+                                "notes/form\ffeed.md", "notes/moved\vtab.md"]
+    check diff.files[4].status == csRenamed
+    check diff.files[4].oldPath == "notes/vertical\vtab.md"
+
   test "the mnemonic prefixes git may write in place of a/ and b/":
     let diff = parseUnifiedDiff("""
 diff --git i/src/a.nim w/src/a.nim

@@ -93,8 +93,9 @@ const
 
 proc unquoteGitPath(text: string): string =
   ## git writes a path with unusual characters as a C-style quoted string
-  ## (`"a/tab\there"`, octal escapes for bytes >= 0x80; `core.quotePath`).
-  ## A bare path is returned as it is.
+  ## (`"a/tab\there"`; `core.quotePath`): `\a \b \t \n \v \f \r` for those
+  ## control characters, `\"`, `\\`, and octal escapes for the other control
+  ## characters and for bytes >= 0x80. A bare path is returned as it is.
   let t = text.strip
   if t.len < 2 or t[0] != '"' or t[^1] != '"': return t
   var i = 1
@@ -105,6 +106,11 @@ proc unquoteGitPath(text: string): string =
       case n
       of 'n': result.add '\n'; i += 2
       of 't': result.add '\t'; i += 2
+      of 'r': result.add '\r'; i += 2
+      of 'a': result.add '\a'; i += 2
+      of 'b': result.add '\b'; i += 2
+      of 'f': result.add '\f'; i += 2
+      of 'v': result.add '\v'; i += 2
       of '"': result.add '"'; i += 2
       of '\\': result.add '\\'; i += 2
       of '0'..'7':
