@@ -44,6 +44,15 @@
 ## test passed at this tree, so it did not run) is `passed` with `reused`
 ## and never a duration.
 ##
+## **The stream's cursor** is the run's, never a platform run's, because the
+## stream is the run's: `lastEventId`, the id of the last event applied, from
+## which a reconnection resumes (`Last-Event-ID`), and the ids applied since
+## the state was last read whole (`testRunFromJson` starts with none). An
+## event whose id is among them is ignored, so a stream that resends events
+## after a reconnection appends no output line twice. An event without an id
+## is never taken for a repeat, and one the reducer does not apply (another
+## run's, an illegal one, a repeat) moves no cursor.
+##
 ## **Counts** (`countsOf`) come from the cells, never from `run-finished`'s
 ## `totals`, unless no test event arrived for that platform (a run cancelled
 ## before its first test).
@@ -198,7 +207,6 @@ type
     backend*, runner*: string
     state*: PlatformRunState
     diagnostics*: seq[Diagnostic]
-    lastEventId*: string
     totals*: TestCounts
     hasTotals*: bool
     sawTestEvent*: bool          ## a test event arrived for this platform
@@ -222,6 +230,13 @@ type
     order*: seq[string]          ## test ids, in the order they first appeared
     cells: Table[string, TestCell]
     unknown*: seq[TestRunEvent]  ## events of a kind this front-end does not know
+    lastEventId*: string
+      ## The run stream's cursor: the id of the last event applied, "" before
+      ## one with an id. A reconnection resumes from it (`Last-Event-ID`). The
+      ## stream is the run's, so the cursor is too, never a platform run's.
+    applied: HashSet[string]
+      ## The ids of the events applied since the state was last read whole
+      ## (`testRunFromJson`); an event whose id is here is not applied again.
 
   OpenModeKind* = enum
     ## The open control's modes, the Test Results pane's own words.
@@ -605,13 +620,25 @@ proc recordingWanted(record: RecordMode; cell: TestCell): bool =
   of rmAll: cell.status in {tsPassed, tsFailed, tsErrored} and not cell.reused
   of rmFailing: cell.status in {tsFailed, tsErrored}
 
+proc noteApplied(state: var TestRunState; eventId: string) =
+  ## Moves the run's cursor to the event just applied. An event without an
+  ## id cannot be told from another, so it moves nothing.
+  if eventId.len > 0:
+    state.lastEventId = eventId
+    state.applied.incl eventId
+
 proc applyTestRunEvent*(state: var TestRunState; event: TestRunEvent): bool =
   ## Folds one event; true when the state changed. An event of another run
-  ## is ignored. See the module comment for the rules.
+  ## is ignored, and so is one whose id this state has applied already. See
+  ## the module comment for the rules.
   if event.testRunId.len > 0 and state.id.len > 0 and event.testRunId != state.id:
     return false
+  # A stream resumed after a reconnection may resend events this state has
+  # applied; each is applied once, so no output line is appended twice.
+  if event.eventId.len > 0 and event.eventId in state.applied: return false
   if event.kind == tekUnknown:
     state.unknown.add event
+    state.noteApplied(event.eventId)
     return true
   # Every event names its platform, and a test's events their test: one that
   # does not cannot be keyed, so it changes nothing (never a cell or a
@@ -632,7 +659,7 @@ proc applyTestRunEvent*(state: var TestRunState; event: TestRunEvent): bool =
       state.cell(platformKey(run.platform), event.testId).status in
         {tsPassed, tsFailed, tsSkipped, tsErrored}:
     return false
-  if event.eventId.len > 0: run.lastEventId = event.eventId
+  state.noteApplied(event.eventId)
   if event.runner.len > 0 and run.runner.len == 0: run.runner = event.runner
   if event.testId.len > 0 and event.kind != tekDiagnostic:
     run.sawTestEvent = true
@@ -768,6 +795,9 @@ proc testRunFromJson*(node: JsonNode): TestRunState =
       e.testRunId = result.id
       e.platform = features
       e.backend = ""
+      # A result is no event of the stream: an `id` it carries moves no
+      # cursor, and its failure, status and trace below are not repeats.
+      e.eventId = ""
       if t.fieldStr("message").len > 0:
         e.kind = tekFailure
         discard result.applyTestRunEvent(e)

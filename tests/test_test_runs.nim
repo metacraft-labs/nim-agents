@@ -569,3 +569,110 @@ suite "a platform run that ends without reaching a test":
     check run.statuses(Linux) == @["passed", "queued", "queued", "failed"]
     check not run.cell(platformKey(Linux), Tests[1]).unreached
     check run.isActive
+
+suite "a test run's events, resent":
+  # A stream that resends events after a reconnect must not apply one twice:
+  # the run keeps the ids it applied and ignores an event it has seen.
+  let plat = TestPlatform(features: @["arch.x86_64", "os.linux"])
+  proc output(id: string): TestRunEvent =
+    TestRunEvent(kind: tekOutput, eventId: id, testRunId: "run-1",
+                 platform: plat.features, testId: "t/a", stream: "stdout", text: "line " & id)
+
+  test "an output event delivered twice appends one line":
+    var s = initTestRunState("run-1", ["t/a"], [plat])
+    discard s.applyTestRunEvent(output("e-7"))
+    discard s.applyTestRunEvent(output("e-7"))
+    check s.cell(platformKey(plat), "t/a").output.len == 1
+
+  test "control: two distinct output events append two lines":
+    var s = initTestRunState("run-1", ["t/a"], [plat])
+    discard s.applyTestRunEvent(output("e-7"))
+    discard s.applyTestRunEvent(output("e-8"))
+    check s.cell(platformKey(plat), "t/a").output.len == 2
+
+  test "a stream resumed before the cursor applies only the events after it":
+    proc line(id, text: string): TestRunEvent =
+      ev("output", Linux, %*{"id": id, "testId": Tests[0], "stream": "stdout", "text": text})
+    var run = newRun()
+    run.apply(ev("test-started", Linux, %*{"id": "e-1", "testId": Tests[0]}),
+              line("e-2", "a"), line("e-3", "b"))
+    check run.lastEventId == "e-3"
+    # The reconnection resends e-2 and e-3, then sends e-4.
+    check not run.applyTestRunEvent(line("e-2", "a"))
+    check not run.applyTestRunEvent(line("e-3", "b"))
+    check run.applyTestRunEvent(line("e-4", "c"))
+    let texts = run.cell(platformKey(Linux), Tests[0]).output.mapIt(it.text)
+    check texts == @["a", "b", "c"]
+    check run.lastEventId == "e-4"
+
+  test "the cursor is the run's, across its platforms":
+    var run = newRun()
+    let linux = ev("output", Linux, %*{"id": "e-1", "testId": Tests[0], "stream": "stdout",
+                                      "text": "a"})
+    run.apply(linux, ev("output", Mac, %*{"id": "e-2", "testId": Tests[0],
+                                          "stream": "stdout", "text": "b"}))
+    check run.lastEventId == "e-2"
+    # Resent after another platform's event, Linux's is still a repeat.
+    check not run.applyTestRunEvent(linux)
+    check run.cell(platformKey(Linux), Tests[0]).output ==
+      @[OutputLine(stream: "stdout", text: "a")]
+    check run.cell(platformKey(Mac), Tests[0]).output ==
+      @[OutputLine(stream: "stdout", text: "b")]
+    check run.lastEventId == "e-2"
+
+  test "a resent event of a platform the run did not create adds that platform run once":
+    var run = newRun()
+    let windows = ev("output", Windows, %*{"id": "e-1", "testId": Tests[1],
+                                          "stream": "stderr", "text": "w"})
+    check run.applyTestRunEvent(windows)
+    check not run.applyTestRunEvent(windows)
+    check run.platformRuns.len == 3
+    check run.cell(platformKey(Windows), Tests[1]).output ==
+      @[OutputLine(stream: "stderr", text: "w")]
+
+  test "an event without an id is never taken for a repeat":
+    # Nothing tells it from a test that prints the same line twice.
+    var run = newRun()
+    let same = ev("output", Linux, %*{"testId": Tests[0], "stream": "stdout", "text": "x"})
+    run.apply(same, same)
+    check run.cell(platformKey(Linux), Tests[0]).output.len == 2
+    check run.lastEventId == ""
+
+  test "a resent event of an unknown kind is kept once":
+    var run = newRun()
+    let odd = ev("test-retried", Linux, %*{"id": "e-5", "testId": Tests[0]})
+    check run.applyTestRunEvent(odd)
+    check not run.applyTestRunEvent(odd)
+    check run.unknown.len == 1
+    check run.lastEventId == "e-5"
+
+  test "an event it does not apply moves no cursor and hides none of this run's":
+    var run = newRun()
+    run.apply(ev("test-finished", Linux, %*{"id": "e-1", "testId": Tests[0],
+                                            "status": "passed"}))
+    # A start after the result is illegal, and another run's ids are its own.
+    check not run.applyTestRunEvent(ev("test-started", Linux,
+                                       %*{"id": "e-2", "testId": Tests[0]}))
+    check not run.applyTestRunEvent(ev("output", Linux, %*{"id": "e-3", "testId": Tests[1],
+                                       "text": "theirs"}, runId = "run-other"))
+    check run.lastEventId == "e-1"
+    check run.applyTestRunEvent(ev("output", Linux, %*{"id": "e-3", "testId": Tests[1],
+                                                     "text": "ours"}))
+    check run.cell(platformKey(Linux), Tests[1]).output.mapIt(it.text) == @["ours"]
+    check run.lastEventId == "e-3"
+
+  test "a run read whole has no cursor, and a result's id is no event's":
+    let failed = %*{"id": "r-1", "testId": Tests[0], "status": "failed",
+                    "message": "boom", "trace": "agent-harbor://trace/t-1"}
+    let platformRun = %*{"platform": Linux, "results": [failed]}
+    var run = testRunFromJson(%*{"id": RunId, "tests": [Tests[0]],
+                                 "platformRuns": [platformRun]})
+    check run.lastEventId == ""
+    let c = run.cell(platformKey(Linux), Tests[0])
+    check c.status == tsFailed
+    check c.failure == "boom"
+    check c.recording == recRecorded
+    # The stream's events, from the first, are applied to the state read whole.
+    check run.applyTestRunEvent(ev("output", Linux, %*{"id": "r-1", "testId": Tests[0],
+                                                     "text": "x"}))
+    check run.lastEventId == "r-1"
