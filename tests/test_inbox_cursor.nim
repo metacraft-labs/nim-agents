@@ -375,3 +375,172 @@ suite "FastCursor: a press never waits on the server":
     check not p.posts
     check not fc.press(empty, pdPrev).posts
     check fc.inFlight == 0
+
+suite "the targets of the next presses: what aheadOf hands out":
+  test "they are known and carry the version they were computed at":
+    let a = aheadOf(refs("a", "b"), InboxCursor(), basedOn = 7)
+    check a.known
+    check a.basedOn == 7
+
+suite "the cursor's wire shapes, read leniently":
+  test "an item named as {server, id} keeps its server":
+    let a = aheadFromJson(parseJson(
+      """{"next": [{"server": "fleet-2", "id": "a@1"}], "prev": [], "basedOn": 1}"""))
+    check a.next == @[InboxItemRef(server: "fleet-2", id: "a@1")]
+
+  test "a null or empty id in a target list names no target":
+    let a = aheadFromJson(parseJson(
+      """{"next": [null, "a@1", ""], "prev": [{"id": ""}], "basedOn": 1}"""))
+    check a.next == refs("a@1")
+    check a.prev.len == 0
+
+  test "an ahead that is not an object is not known":
+    check not aheadFromJson(parseJson("[]")).known
+    check not cursorAnswerFromJson(parseJson(
+      """{"item": null, "cursorVersion": 1, "ahead": ["a@1"]}""")).ahead.known
+
+  test "a frame's reasons keep only strings, and its cursors only objects":
+    let n = inboxNoticeOf("changed", """{"epoch":"e1","seq":4,
+      "reasons":["cursor", 3, null],
+      "cursors":["default", {"name":"default","itemId":"a@1","cursorVersion":2}]}""", "e1:4")
+    check n.reasons == @["cursor"]
+    check n.cursors.len == 1
+    check n.cursors[0].item == r("a@1")
+
+suite "FastCursor: the targets held":
+  setup:
+    let three = snapshotOf("a", "b", "c")
+    var fc = newFastCursor()
+    discard fc.reconcileRead(CursorState(known: true, name: "default", cursorVersion: 0),
+                     ahead(refs("a", "b", "a"), refs("c"), 0))
+
+  test "Next from nothing pushes nothing onto the Prev targets":
+    discard fc.press(three, pdNext)       # a, from nothing
+    check fc.heldAhead.prev == refs("c")
+    discard fc.press(three, pdNext)       # b, from a
+    check fc.heldAhead.prev == refs("a", "c")
+    check fc.press(three, pdPrev).target == r("a")
+
+  test "the Prev targets held never exceed the depth the server hands out":
+    discard fc.reconcileRead(CursorState(known: true, name: "default", cursorVersion: 1),
+                     ahead(refs("a", "b", "a"), refs("c", "b", "a"), 1))
+    discard fc.press(three, pdNext)       # a, from nothing
+    discard fc.press(three, pdNext)       # b, from a
+    check fc.heldAhead.prev == refs("a", "c", "b")
+    check fc.heldAhead.prev.len == AheadDepth
+
+  test "once a press waits, every press after it waits too, even one with a target held":
+    let shrunk = snapshotOf("b", "c")     # Next's target `a` left
+    check fc.press(shrunk, pdNext).pending
+    let p = fc.press(shrunk, pdPrev)      # Prev still holds `c`
+    check p.pending
+    check not p.switched
+    check fc.onScreen.isNone
+    check p.post.landedOn == ""
+
+  test "an answer that carries no targets keeps the targets held":
+    discard fc.press(three, pdNext)       # a
+    discard fc.reconcileAnswer(CursorAnswer(hasItem: true, item: InboxItem(id: "a"),
+      cursorVersion: 1))
+    let p = fc.press(three, pdNext)
+    check p.switched
+    check p.target == r("b")
+    check p.post.expectedVersion == 1
+
+  test "an answer at the version held is taken: its targets and its version":
+    fc.forgetAhead()
+    check fc.press(three, pdNext).pending         # sent at 0
+    # Nothing to move to on the server: the version does not move.
+    discard fc.reconcileAnswer(CursorAnswer(hasItem: false, cursorVersion: 0,
+      ahead: ahead(refs("b"), refs("c"), 0)))
+    let p = fc.press(three, pdNext)
+    check p.switched
+    check p.target == r("b")
+    check p.post.expectedVersion == 0
+
+  test "a late answer older than the version held does not replace newer targets":
+    discard fc.press(three, pdNext)       # a, sent at 0
+    fc.reconcileFailure()                 # it timed out
+    # Another device moved the cursor meanwhile.
+    check fc.reconcileNotice(CursorNotice(name: "default", item: r("b"),
+      cursorVersion: 3, ahead: ahead(refs("c", "a"), refs("a"), 3)), three).moveTo == r("b")
+    let p = fc.press(three, pdNext)
+    check p.target == r("c")
+    check p.post.expectedVersion == 3
+    # The first post's answer arrives after all, at the version it was made.
+    discard fc.reconcileAnswer(CursorAnswer(hasItem: true, item: InboxItem(id: "a"),
+      cursorVersion: 1, ahead: ahead(refs("b"), refs("c"), 1)))
+    let after = fc.press(three, pdNext)
+    check after.target == r("a")          # from the targets of version 3
+    check after.post.expectedVersion == 4
+
+  test "a waiting press whose answer has no item leaves the screen where it is":
+    var lone = newFastCursor()
+    discard lone.press(three, pdNext)     # waits: nothing held
+    check lone.reconcileAnswer(CursorAnswer(hasItem: true, item: InboxItem(id: "a"),
+      cursorVersion: 1)).moveTo == r("a")
+    check lone.press(three, pdNext).pending
+    let none = lone.reconcileAnswer(CursorAnswer(hasItem: false, cursorVersion: 1))
+    check none.moveTo.isNone
+    check lone.onScreen == r("a")
+
+suite "FastCursor: stream notices and reads":
+  setup:
+    let three = snapshotOf("a", "b", "c")
+    var fc = newFastCursor()
+    discard fc.reconcileRead(CursorState(known: true, name: "default", cursorVersion: 0),
+                     ahead(refs("a", "b", "a"), refs("c"), 0))
+
+  test "a frame repeated at the version held is not newer":
+    discard fc.reconcileNotice(CursorNotice(name: "default", item: r("b"),
+      cursorVersion: 1, ahead: ahead(refs("a"), refs("c"), 1)), three)
+    fc.forgetAhead()
+    discard fc.reconcileNotice(CursorNotice(name: "default", item: r("b"),
+      cursorVersion: 1, ahead: ahead(refs("a"), refs("c"), 1)), three)
+    check not fc.heldAhead.known
+    check fc.press(three, pdNext).pending
+
+  test "a newer move to the item already on screen moves nothing":
+    check fc.reconcileNotice(CursorNotice(name: "default", item: r("b"),
+      cursorVersion: 1, ahead: ahead(refs("a"), refs("c"), 1)), three).moveTo == r("b")
+    let again = fc.reconcileNotice(CursorNotice(name: "default", item: r("b"),
+      cursorVersion: 2, ahead: ahead(refs("c"), refs("a"), 2)), three)
+    check again.moveTo.isNone
+    check fc.onScreen == r("b")
+    check fc.press(three, pdNext).target == r("c")
+
+  test "a read while a post is in flight changes nothing":
+    discard fc.press(three, pdNext)       # a, in flight
+    let read = fc.reconcileRead(CursorState(known: true, name: "default",
+      item: r("c"), cursorVersion: 5), ahead(refs("b"), refs("a"), 5))
+    check read.moveTo.isNone
+    check fc.onScreen == r("a")
+    check fc.heldAhead.next == refs("b", "a")
+
+  test "a read at the version held takes its targets but never moves the screen":
+    discard fc.press(three, pdNext)       # a
+    # The server landed on `b` instead; the screen stays on `a`.
+    discard fc.reconcileAnswer(CursorAnswer(hasItem: true, item: InboxItem(id: "b"),
+      cursorVersion: 1, ahead: ahead(refs("c"), refs("b"), 1)))
+    let read = fc.reconcileRead(CursorState(known: true, name: "default",
+      item: r("b"), cursorVersion: 1), ahead(refs("a"), refs("c"), 1))
+    check read.moveTo.isNone
+    check fc.onScreen == r("a")
+    check fc.heldAhead.next == refs("a")
+
+  test "a read older than the version held changes nothing":
+    discard fc.reconcileNotice(CursorNotice(name: "default", item: r("b"),
+      cursorVersion: 3, ahead: ahead(refs("a"), refs("c"), 3)), three)
+    let read = fc.reconcileRead(CursorState(known: true, name: "default",
+      item: r("c"), cursorVersion: 1), ahead(refs("b"), refs("a"), 1))
+    check read.moveTo.isNone
+    check fc.onScreen == r("b")
+    check fc.heldAhead.next == refs("a")
+    check fc.press(three, pdNext).post.expectedVersion == 3
+
+  test "a read that carries no cursor is not the cursor's":
+    var lone = newFastCursor()
+    check lone.reconcileRead(CursorState(), ahead(refs("a"), refs("c"), 4)).moveTo.isNone
+    let p = lone.press(three, pdNext)
+    check p.pending
+    check p.post.expectedVersion == -1
