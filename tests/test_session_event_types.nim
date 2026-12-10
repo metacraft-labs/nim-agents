@@ -23,7 +23,7 @@
 ##      server adds a type, refresh the copy (its revision and date too) and
 ##      decide how the new type is shown.
 ##
-## 2. EVERY TYPE REACHES THE TIMELINE. One event of each of the 61 types,
+## 2. EVERY TYPE REACHES THE TIMELINE. One event of each of the 71 types,
 ##    in its wire shape, is decoded by nim-agent-harbor's `eventFromJson`,
 ##    projected by `harborEventToAgentEvent` and folded
 ##    (`activity_groups.applyJson`), as a live session's stream is. Each
@@ -158,7 +158,7 @@ suite "the table names every type Agent Harbor's SessionEvent union has":
     for entry in SessionEventTypes:
       check entry.wire notin seen
       seen.incl entry.wire
-    check SessionEventTypes.len == 61
+    check SessionEventTypes.len == 71
 
   test "a blocking wait names how it is answered":
     for entry in SessionEventTypes:
@@ -200,12 +200,12 @@ proc kindOf(event: JsonNode): TimelineItemKind =
   items[0].kind
 
 suite "every type reaches the timeline as a line":
-  test "one item, with a line, for each of the 61 types":
+  test "one item, with a line, for each of the 71 types":
     for entry in SessionEventTypes:
       checkpoint entry.wire
       let items = folded(sampleOf(entry.wire))
       case entry.presentation
-      of sepRefinesWait, sepMetadata:
+      of sepRefinesWait, sepRefinesEvent, sepMetadata:
         check items.len == 0
       of sepGenericRow, sepOwnLine:
         check items.len == 1
@@ -451,6 +451,100 @@ suite "the session's life, accounts, attribution and fleet":
         (%*{"type": "session_waiting_for_rate_limit_reset",
             "account": "acct-9", "waitSeconds": 5}, "acct-9")]:
       check secret notin lineOf(event)
+
+suite "agent-harbor 91f9e53a's types, as `ah agent status` words them":
+  test "a budget hold cleared":
+    check lineOf(%*{"type": "budget_constraint_expired", "scope": "campaign",
+                    "window": "per_campaign", "unit": "usd",
+                    "timestamp": 1}) ==
+      "Budget constraint expired (campaign, per campaign, usd)"
+
+  test "a provider overload hold and an overload resume are warnings":
+    let hold = %*{"type": "proxy_overload_hold", "phase": "handed_off",
+                  "handoffs": 2, "heldMs": 41_500, "attempts": 3,
+                  "retryAfterSecs": 20, "waitedMs": 9000, "outcome": "",
+                  "sequenceId": "s", "transport": "rewriting-http"}
+    check lineOf(hold) == "Provider overload handed off: 2 hand-offs, held 41.5 s"
+    check activityLine(hold).level == "warn"
+    check lineOf(%*{"type": "overload_resume", "state": "opened",
+                    "reason": "turn_ended_after_handoff", "episodeId": "e",
+                    "sequenceId": "s", "handoffs": 2, "heldMs": 41_500}) ==
+      "Overload resume opened: turn ended after handoff"
+    check lineOf(%*{"type": "overload_resume", "state": "wake", "attempt": 2,
+                    "probe": "recovered", "prompted": true, "reason": "",
+                    "episodeId": "e", "sequenceId": "s"}) ==
+      "Overload resume wake 2: probe recovered, typing the prompt"
+    check lineOf(%*{"type": "overload_resume", "state": "closed",
+                    "attempts": 1, "reason": "llm_traffic_succeeded",
+                    "episodeId": "e", "sequenceId": "s"}) ==
+      "Overload resume closed: llm traffic succeeded after 1 wake"
+    check activityLine(%*{"type": "overload_resume", "state": "opened",
+                          "reason": "r"}).level == "warn"
+
+  test "a command handed to a person names the command, never the agent's reason":
+    let handed = %*{"type": "command_handed_to_person", "ts": 1,
+                    "command": {"id": "cmd-7", "commandLine": "sudo make install",
+                                "reason": "needs the operator's password",
+                                "classification": "interactive", "pty": "/p",
+                                "lastOutput": ["Password:"]}}
+    check lineOf(handed) == "Command handed to a person (cmd-7)"
+    check "password" notin lineOf(handed)
+    check "sudo" notin lineOf(handed)
+    var fold = initTimelineFold()
+    discard fold.applyJson(Session, at(handed))
+    var facts: seq[(string, string)]
+    for fact in fold.detailOf(fold.items[0].id).facts: facts.add (fact.label, fact.value)
+    check ("Reason", "needs the operator's password") in facts
+    check lineOf(%*{"type": "command_returned", "commandId": "cmd-7",
+                    "outcome": "handed_back", "lastOutput": [], "ts": 2}) ==
+      "Command returned (cmd-7, handed back)"
+
+  test "a supervision record names its phase and subject":
+    check lineOf(%*{"type": "session_supervision",
+                    "phase": "recovery_started", "subject": "agent_execution",
+                    "cause": "runner_lost", "severity": "warning",
+                    "incidentId": "i", "presentationKey": "k",
+                    "evidenceKind": "e", "observedExecution": "o",
+                    "desiredProgress": "d", "currentEpoch": 2,
+                    "previousEpoch": 1, "recoveryGeneration": 1}) ==
+      "Supervision: recovery started (agent execution)"
+
+  test "a runner's report and the account handoff are no line":
+    check folded(%*{"type": "runner_report", "reportJson": "{}"}).len == 0
+    check folded(%*{"type": "session_account_handoff", "handoff": {
+      "associated_account": "work-account-7",
+      "associated_provider": "anthropic"}}).len == 0
+
+  test "a resume's kind refines the resume it follows, in place":
+    var fold = initTimelineFold()
+    discard fold.applyJson(Session, %*{"type": "session_resumed",
+                                       "deliverer": "operator",
+                                       "timestamp": 3_000_000})
+    let change = fold.applyJson(Session, %*{"type": "session_resumed_kind",
+                                            "kind": "question_pending",
+                                            "timestamp": 3_000_000})
+    check fold.items.len == 1
+    check fold.items[0].line == "Resumed by operator"
+    check change.updated == @[fold.items[0].id]
+    var facts: seq[(string, string)]
+    for fact in fold.detailOf(fold.items[0].id).facts: facts.add (fact.label, fact.value)
+    check ("Session resumed kind", "question_pending") in facts
+
+  test "an absorbed rate limit's reason refines that rate limit, matched by its request":
+    var fold = initTimelineFold()
+    for id in ["r-1", "r-2"]:
+      discard fold.applyJson(Session, at(%*{"type": "proxy_rate_limit_absorbed",
+        "attempts": 1, "cumulativeWaitMs": 1000, "upstreamRequestId": id}))
+    discard fold.applyJson(Session, at(%*{
+      "type": "proxy_rate_limit_absorbed_reason", "reason": "overload",
+      "upstreamRequestId": "r-1"}))
+    check fold.items.len == 2
+    check fold.items[0].refined
+    check not fold.items[1].refined
+    var facts: seq[(string, string)]
+    for fact in fold.detailOf(fold.items[0].id).facts: facts.add (fact.label, fact.value)
+    check ("Proxy rate limit absorbed reason", "overload") in facts
+    check fold.items[0].line == "Rate limit absorbed: 1 retry, 1.0 s"
 
 suite "an approval's summary is in the session's own details":
   test "the expanded approval shows its category and what it would do":

@@ -207,6 +207,17 @@ proc harborEventToAgentEvent*(sessionId: string;
     of "investigation_verdict": @["verdict", "mechanism", "issue", "durationMs"]
     of "session_awaiting_input_kind": @["request", "kind"]
     of "session_activity_observation": @["name"]
+    # agent-harbor 91f9e53a additions: the fields `ah agent status` and Agent
+    # Harbor's client view print for each. A handed command's line and
+    # last screen lines are session content and stay out; its reason is the
+    # agent's own text, in the details only (below).
+    of "budget_constraint_expired": @["scope", "window", "unit"]
+    of "proxy_overload_hold":
+      @["phase", "handoffs", "heldMs", "attempts", "retryAfterSecs", "transport", "outcome"]
+    of "overload_resume":
+      @["state", "reason", "attempt", "attempts", "probe", "prompted", "handoffs", "heldMs"]
+    of "command_returned": @["commandId", "outcome", "exitStatus"]
+    of "session_supervision": @["phase", "subject", "cause", "severity", "incidentId"]
     else: newSeq[string]()
   for key in fields:
     let value = event.raw{key}
@@ -219,6 +230,14 @@ proc harborEventToAgentEvent*(sessionId: string;
       for file in files.items:
         if file{"path"} != nil and file{"path"}.kind == JString:
           result.presentationFields.add AgentPresentationField(name: "file", value: file{"path"}.getStr())
+  if result.sourceType == "command_handed_to_person":
+    let command = event.raw{"command"}
+    if command != nil and command.kind == JObject:
+      for key in ["id", "reason"]:
+        let value = command{key}
+        if value != nil and value.kind == JString and value.getStr.len > 0:
+          result.presentationFields.add AgentPresentationField(
+            name: (if key == "id": "commandId" else: "reason"), value: value.getStr)
   if result.sourceType == "agent_question":
     let options = event.raw{"options"}
     if options != nil and options.kind == JArray:

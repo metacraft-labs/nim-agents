@@ -24,6 +24,12 @@
 ## - `sepRefinesWait`: no line of its own. It refines the wait
 ##   (`session_awaiting_input`) it follows, with the same `request`, in
 ##   place (`activity_groups`, "Waits").
+## - `sepRefinesEvent`: no line of its own. It refines the event it follows
+##   in place, the way a wait's kind refines the wait: its fields join that
+##   event's details (`activity_groups`, "Refinements"). Agent Harbor sends
+##   two: `session_resumed_kind` after `session_resumed` (the same
+##   `timestamp`) and `proxy_rate_limit_absorbed_reason` after
+##   `proxy_rate_limit_absorbed` (the same `upstreamRequestId`).
 ##
 ## The groups sort the union by what an operator does with an event: follow
 ## the work, see the session's own life, answer it, watch its accounts and
@@ -54,6 +60,7 @@ type
     sepOwnLine = "own-line"       ## `activityLine` has words for it
     sepGenericRow = "generic-row" ## shown by its type, deliberately
     sepRefinesWait = "refines-wait" ## refines the wait it follows
+    sepRefinesEvent = "refines-event" ## refines the event it follows
     sepMetadata = "metadata"     ## carries data other lines use; no line
 
   SessionEventType* = object
@@ -100,6 +107,15 @@ const SessionEventTypes* = [
   ev("context_injection", segLifecycle, sepOwnLine),
   ev("session_activity_observation", segLifecycle, sepOwnLine),
   ev("priority_changed", segLifecycle, sepOwnLine),
+  # agent-harbor 91f9e53a. `ah agent status` prints a line for a command
+  # handed to a person, its return and a supervision record, and none for a
+  # runner's report (status.rs:781, "never stored"); a resume's kind refines
+  # the resume it follows.
+  ev("session_resumed_kind", segLifecycle, sepRefinesEvent),
+  ev("command_handed_to_person", segLifecycle, sepOwnLine),
+  ev("command_returned", segLifecycle, sepOwnLine),
+  ev("session_supervision", segLifecycle, sepOwnLine),
+  ev("runner_report", segLifecycle, sepMetadata),
   # Blocking waits
   ev("agent_question", segBlockingWait, sepOwnLine, seaFeedbackRespond),
   ev("login_required", segBlockingWait, sepOwnLine, seaDeliver),
@@ -121,10 +137,20 @@ const SessionEventTypes* = [
   ev("agent_session_report", segAccounts, sepOwnLine),
   ev("llm_usage_timing", segAccounts, sepMetadata),
   ev("prevented_halts", segAccounts, sepOwnLine),
+  # agent-harbor 91f9e53a. `ah agent status` prints a line for a provider
+  # overload hold and an overload resume, and none for the session's account
+  # handoff (status.rs:800, "not a timeline entry this listing prints"); an
+  # absorbed rate limit's reason refines the absorbed rate limit.
+  ev("proxy_rate_limit_absorbed_reason", segAccounts, sepRefinesEvent),
+  ev("proxy_overload_hold", segAccounts, sepOwnLine),
+  ev("overload_resume", segAccounts, sepOwnLine),
+  ev("session_account_handoff", segAccounts, sepMetadata),
   # Spend
   ev("spend_warning", segSpend, sepOwnLine),
   ev("budget_circuit_breaker_tripped", segSpend, sepOwnLine, seaApproveBudget),
   ev("budget_override_approved", segSpend, sepOwnLine),
+  # agent-harbor 91f9e53a: a budget hold cleared (status.rs:518).
+  ev("budget_constraint_expired", segSpend, sepOwnLine),
   # Attribution
   ev("session_git_commit_attributed", segAttribution, sepOwnLine),
   ev("session_pull_request_attributed", segAttribution, sepOwnLine),

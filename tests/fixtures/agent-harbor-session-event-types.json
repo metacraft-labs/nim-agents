@@ -1,9 +1,9 @@
 {
   "source": "agent-harbor public-repo/api/openapi.json, components.schemas.SessionEvent.oneOf, each variant's `type`",
-  "agentHarborRevision": "a85a70f83b053cceb071a908cabab5c802cfe716",
+  "agentHarborRevision": "91f9e53ae10c067608662fef2f104da54a29343a",
   "agentHarborBranch": "agents",
-  "revisionDate": "2026-12-01",
-  "vendoredOn": "2026-12-01",
+  "revisionDate": "2026-12-10",
+  "vendoredOn": "2026-12-10",
   "types": [
     "status",
     "log",
@@ -65,6 +65,16 @@
     "budget_override_approved",
     "session_pull_request_merge_observed",
     "session_pull_request_base_branch",
-    "prevented_halts"
+    "prevented_halts",
+    "runner_report",
+    "session_account_handoff",
+    "command_handed_to_person",
+    "command_returned",
+    "proxy_rate_limit_absorbed_reason",
+    "session_resumed_kind",
+    "session_supervision",
+    "budget_constraint_expired",
+    "proxy_overload_hold",
+    "overload_resume"
   ]
 }

@@ -76,6 +76,14 @@
 ## it arrives, or when it says `unknown`, the request decides: a request that
 ## names a question (`<session>:native-question:<n>`) is a question.
 ##
+## **Refinements.** Agent Harbor refines two more events the same way:
+## `session_resumed_kind` (`kind`) follows a `session_resumed` with the same
+## `timestamp`, and `proxy_rate_limit_absorbed_reason` (`reason`:
+## `rate_limit` or `overload`) follows a `proxy_rate_limit_absorbed` with the
+## same `upstreamRequestId`. Neither is a line: each adds its field to the
+## details of the newest such event not yet refined, and changes no line
+## (`session_event_types.sepRefinesEvent`).
+##
 ## **Command traces.** A shell command may carry a trace of the processes it
 ## ran (`CommandTrace`: the process tree with each process's argv, working
 ## directory, executable, ids, times, exit status and output, the raw output,
@@ -186,6 +194,11 @@ type
     hasExit*: bool
     options*: seq[string]        ## a question's choices
     request*: string             ## a wait's request (`session_awaiting_input`)
+    refineKey*: string
+      ## What a refining event names this event by (`refinedBy`): a
+      ## resume's `timestamp`, an absorbed rate limit's `upstreamRequestId`;
+      ## "" for every other event.
+    refined*: bool               ## a refining event has refined it
     waitKind*: string
       ## A wait's kind as the server refined it (`turn_ended`,
       ## `question_pending`, `unknown`); "" until a kind event names it.
@@ -275,6 +288,16 @@ const
     ## end, `session_ended`), as opposed to the agent's failure it may repeat.
   AwaitingKindEvent* = "session_awaiting_input_kind"
     ## The event that refines a wait (`session_awaiting_input`) with its kind.
+  RefiningEvents* = [
+    ## Each event that refines another in place (`sepRefinesEvent`): its wire
+    ## type, the type it refines, and the wire field it adds to that event's
+    ## details. The detail is named by the refining event's wire type, as
+    ## `ah agent status` names it ("SESSION RESUMED KIND", "PROXY RATE-LIMIT
+    ## ABSORBED REASON"; status.rs:681, 688).
+    (refining: "session_resumed_kind", refined: "session_resumed",
+     field: "kind"),
+    (refining: "proxy_rate_limit_absorbed_reason",
+     refined: "proxy_rate_limit_absorbed", field: "reason")]
   Times = " \xC3\x97"
   Minus = "\xE2\x88\x92"
 
@@ -455,6 +478,17 @@ proc lineOf(event: AgentEvent; entry: ActivityEntry): string =
     let text = entry.text.strip
     if text.len > 0: text.splitLines()[0] else: $entry.kind
 
+proc refineKeyOf(sourceType: string; raw: JsonNode): string =
+  ## What a refining event and the event it refines share (`RefiningEvents`):
+  ## a resume's `timestamp`, an absorbed rate limit's `upstreamRequestId`.
+  case sourceType
+  of "session_resumed", "session_resumed_kind":
+    let at = raw.fieldChild("timestamp")
+    if at.isNil: "" else: $at
+  of "proxy_rate_limit_absorbed", "proxy_rate_limit_absorbed_reason":
+    raw.fieldStr("upstreamRequestId")
+  else: ""
+
 proc newItem(fold: TimelineFold; index: int; event: AgentEvent;
              kind: TimelineItemKind): TimelineItem =
   let entry = fold.timeline.entries[index]
@@ -473,6 +507,7 @@ proc newItem(fold: TimelineFold; index: int; event: AgentEvent;
       if field.name == "file_path": result.filePath = field.value
   if event.sourceType == "session_awaiting_input":
     result.request = raw.fieldStr("request")
+  result.refineKey = refineKeyOf(event.sourceType, raw)
   case kind
   of tikOperator:
     result.body = event.text
@@ -771,6 +806,24 @@ proc refineWait(fold: var TimelineFold; event: AgentEvent;
         fold.nodes = nodesOf(fold.items, fold.policies.gapMs)
     return
 
+proc refineEvent(fold: var TimelineFold; event: AgentEvent;
+                 refined, field: string; change: var TimelineChange) =
+  ## A refining event (`RefiningEvents`) is no line of its own: its field
+  ## joins the details of the newest `refined` event with the same key not
+  ## yet refined. The refined event's line does not change.
+  let key = refineKeyOf(event.sourceType, event.raw)
+  let value = event.raw.fieldStr(field)
+  for i in countdown(fold.items.high, 0):
+    if fold.items[i].sourceType != refined or fold.items[i].refined or
+        fold.items[i].refineKey != key:
+      continue
+    fold.items[i].refined = true
+    if value.len > 0:
+      fold.timeline.entries[fold.items[i].entry].data.presentationFields.add(
+        AgentPresentationField(name: event.sourceType, value: value))
+    change.updated.add fold.items[i].id
+    return
+
 proc apply*(fold: var TimelineFold; event: AgentEvent): TimelineChange =
   ## Folds one event. Its `raw` wire form, when present, gives the item's
   ## line, timestamp, level and command trace.
@@ -790,6 +843,12 @@ proc apply*(fold: var TimelineFold; event: AgentEvent): TimelineChange =
       inc fold.revision
       if fold.runs.len > 0: fold.arrange()
     return
+  for refining in RefiningEvents:
+    if event.sourceType == refining.refining:
+      fold.refineEvent(event, refining.refined, refining.field, result)
+      result.changed = result.updated.len > 0
+      if result.changed: inc fold.revision
+      return
   let kind = itemKindOf(event, fold.policies)
   var data = event
   data.raw = nil

@@ -352,6 +352,58 @@ proc sessionLifeLine(node: JsonNode; eventType: string):
     if not exit.isNil and exit.kind == JInt:
       result.text.add " (exit " & $node.fieldNum("exitCode") & ")"
     if kind == "host_failed": result.level = "error"
+  # agent-harbor 91f9e53a additions. Each line says what `ah agent status`
+  # prints for the event (`crates/ah-cli/src/agent/status.rs`), as words; a
+  # warning where Agent Harbor's own client view logs it at `Warn`
+  # (`crates/ah-core/src/rest_task_manager.rs`).
+  of "budget_constraint_expired":
+    # status.rs:518, "BUDGET_CONSTRAINT_EXPIRED (<scope> <window> <unit>)".
+    result.text = "Budget constraint expired" &
+      inParens([node.fieldStr("scope"), words(node.fieldStr("window")),
+                node.fieldStr("unit")])
+  of "proxy_overload_hold":
+    # status.rs:782, "PROVIDER_OVERLOAD <phase>: <n> hand-offs, held <ms> ms".
+    let handoffs = node.fieldNum("handoffs")
+    let phase = words(node.fieldStr("phase"))
+    result.text = "Provider overload" & (if phase.len > 0: " " & phase else: "") & ": " &
+      $handoffs & " hand-off" & (if handoffs == 1: "" else: "s") &
+      ", held " & secondsWords(node.fieldNum("heldMs"))
+    result.level = "warn"
+  of "overload_resume":
+    # status.rs:791, "OVERLOAD_RESUME <summary>", the contract's
+    # `SessionOverloadResumeEvent::summary` (types.rs:6771).
+    let state = node.fieldStr("state")
+    let summary =
+      (case state
+       of "wake":
+         let probe = node.fieldStr("probe")
+         "wake " & $node.fieldNum("attempt") & ": probe " &
+           (if probe.len > 0: words(probe) else: "unknown") &
+           (if node.fieldFlag("prompted"): ", typing the prompt" else: "")
+       of "closed":
+         let wakes = node.fieldNum("attempts")
+         "closed: " & words(node.fieldStr("reason")) & " after " & $wakes &
+           (if wakes == 1: " wake" else: " wakes")
+       else:
+         let reason = words(node.fieldStr("reason"))
+         words(state) & (if reason.len > 0: ": " & reason else: ""))
+    result.text = "Overload resume" & (if summary.len > 0: " " & summary else: "")
+    result.level = "warn"
+  of "command_handed_to_person":
+    # status.rs:803, "COMMAND_HANDED_TO_PERSON <id>: <reason>". The reason
+    # is the agent's own text (`ask-user --reason`): in the details, never
+    # the line.
+    result.text = "Command handed to a person" &
+      inParens([node.fieldChild("command").fieldStr("id")])
+  of "command_returned":
+    # status.rs:821, "COMMAND_RETURNED <id> (<outcome>)".
+    result.text = "Command returned" &
+      inParens([node.fieldStr("commandId"), words(node.fieldStr("outcome"))])
+  of "session_supervision":
+    # status.rs:813, "SUPERVISION <phase> <subject>".
+    let phase = words(node.fieldStr("phase"))
+    result.text = "Supervision" & (if phase.len > 0: ": " & phase else: "") &
+      inParens([words(node.fieldStr("subject"))])
   else: discard
 
 proc activityLine*(node: JsonNode): ActivityLine =
