@@ -561,4 +561,3 @@ suite "the composer's actions":
     check targetOf(a) == targetOf(launchTask("Add a 503 test", @[], managerSessionId = "mgr-1"))
     check targetOf(startInitiative("Uploads", @[], managerSessionId = "mgr-1")) ==
       "initiative::mgr-1:Uploads"
-

@@ -757,4 +757,3 @@ suite "AA-3 what the card says about the dataset":
 # ---------------------------------------------------------------------------
 # The ViewModel: requests issued, and requests refused
 # ---------------------------------------------------------------------------
-
