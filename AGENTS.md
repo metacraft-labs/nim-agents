@@ -3,13 +3,16 @@
 Shared composition layer over ACP and Agent Harbor.
 
 Commands:
+
 - `just build`: `repro build`, compiling the native and JS test modules.
 - `just test`: `repro test`, running the native and JS tests (JS under node).
 - `just test-js`: the JS tests compiled directly, through `tools/nim-js-test-gate.sh`. It and `repro test`'s JS edges judge each run with `tools/nim-js-test-gate.mjs`, which also checks the log for failure sentinels and an `[OK]` line.
 - `just lint`: run Nim and Nix checks.
 - `just format`: format Nim and Nix sources.
+- `just test-hook-set`: check that the flake's git hooks are the named standard hook set (`mcl-standard-hooks`, imported from the pinned `standard-hook-source` input) plus `check-merge-conflicts` and `just lint`. It evaluates the flake, so it runs outside the dev shell.
 
 Structure:
+
 - `src/nim_agents/client.nim`: common prompt/session abstraction. It re-exports `agent_events`.
 - `src/nim_agents/agent_events.nim`: `AgentEvent`, the safe projection of one ACP or Agent Harbor event, and the projections from each backend's frames (`harborEventToAgentEvent`, `acpUpdateToAgentEvent`) and to and from JSON. It is transport-free: of the backends it imports only `nim_acp/types` and `nim_agent_harbor/types`, never a client or `nim_agent_harbor/native` (and of this repo only `agent_harbor/activity_words`, for `wireInt`).
 - The activity modules (`activity.nim`, `activity_presentation.nim`, `activity_groups.nim`) see a session only through `agent_events` and import no ACP or Agent Harbor transport, so they and the views over them compile in a build that links no host module (CodeTracer's host-free ViewModel build). Never import `nim_agents/client` or the `nim_acp` / `nim_agent_harbor` umbrellas from them. `tests/test_activity_modules_are_transport_free.nim` compiles each with every transport replaced by an `{.error.}` stub, natively only.

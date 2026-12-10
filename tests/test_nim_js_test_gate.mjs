@@ -24,20 +24,31 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const gate = join(dirname(fileURLToPath(import.meta.url)), "..", "tools",
-  "nim-js-test-gate.mjs");
+const gate = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "tools",
+  "nim-js-test-gate.mjs",
+);
 
 const cases = [
   { name: "a passing run", body: 'console.log("  [OK] adds");', want: 0 },
-  { name: "a [FAILED] line with exit 0",
+  {
+    name: "a [FAILED] line with exit 0",
     body: 'console.log("  [OK] adds"); console.log("  [FAILED] subtracts");',
-    want: 1 },
+    want: 1,
+  },
   { name: "no [OK] line", body: 'console.log("nothing ran");', want: 1 },
-  { name: "an AssertionDefect",
+  {
+    name: "an AssertionDefect",
     body: 'console.error("Error: unhandled exception: AssertionDefect"); process.exit(1);',
-    want: 1 },
-  { name: "a non-zero exit after [OK]",
-    body: 'console.log("  [OK] adds"); process.exit(3);', want: 3 },
+    want: 1,
+  },
+  {
+    name: "a non-zero exit after [OK]",
+    body: 'console.log("  [OK] adds"); process.exit(3);',
+    want: 3,
+  },
 ];
 
 const dir = mkdtempSync(join(tmpdir(), "nim-js-test-gate-"));

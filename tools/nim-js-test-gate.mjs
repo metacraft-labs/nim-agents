@@ -30,7 +30,9 @@ const PASS_SENTINEL = /\[OK\]/;
 
 const [script, ...rest] = process.argv.slice(2);
 if (!script) {
-  process.stderr.write("usage: node nim-js-test-gate.mjs <test.js> [args...]\n");
+  process.stderr.write(
+    "usage: node nim-js-test-gate.mjs <test.js> [args...]\n",
+  );
   process.exit(2);
 }
 
@@ -49,13 +51,17 @@ child.stderr.on("data", (chunk) => {
 });
 
 child.on("error", (err) => {
-  process.stderr.write(`nim_js_test_gate_failed: cannot start node: ${err.message}\n`);
+  process.stderr.write(
+    `nim_js_test_gate_failed: cannot start node: ${err.message}\n`,
+  );
   process.exit(1);
 });
 
 child.on("close", (code, signal) => {
   if (FAILURE_SENTINEL.test(log)) {
-    process.stderr.write("nim_js_test_gate_failed: failing unittest sentinel found\n");
+    process.stderr.write(
+      "nim_js_test_gate_failed: failing unittest sentinel found\n",
+    );
     process.exit(1);
   }
   if (signal !== null) {
@@ -67,7 +73,9 @@ child.on("close", (code, signal) => {
     process.exit(code);
   }
   if (!PASS_SENTINEL.test(log)) {
-    process.stderr.write("nim_js_test_gate_failed: no passing unittest sentinel found\n");
+    process.stderr.write(
+      "nim_js_test_gate_failed: no passing unittest sentinel found\n",
+    );
     process.exit(1);
   }
   process.stdout.write("nim_js_test_gate_ok\n");

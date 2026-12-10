@@ -208,3 +208,9 @@ bump-version version:
 test-dev-shell:
     bash tests/test_dev_shell_writes_nothing_elsewhere.sh
     bash tests/test_dev_shell_linked_worktree.sh
+
+# The flake's git hooks are the named standard hook set plus this repository's
+# own. Evaluates the flake and builds its generated pre-commit configuration, so
+# it is not part of the in-shell test recipes either.
+test-hook-set:
+    bash tests/test_flake_standard_hook_set.sh
