@@ -2,6 +2,13 @@
   description = "nim-agents - shared Nim agent abstraction";
 
   inputs = {
+    # The named MCL standard hook set (`git-hooks/standard-hooks.nix`), read as
+    # plain source at a pinned revision: the set's membership changes only when
+    # this pin moves.
+    standard-hook-source = {
+      url = "github:metacraft-labs/devops-modules/cfdc99a361623131404e7c79a657d74a614125b9";
+      flake = false;
+    };
     nixos-modules.url = "github:metacraft-labs/devops-modules";
     nixpkgs.follows = "nixos-modules/nixpkgs-unstable";
     flake-parts.follows = "nixos-modules/flake-parts";
@@ -83,15 +90,32 @@
             unset _own_repo_root
           '';
 
+          # metacraft-dev-guidelines' repo requirements (section 4) name the hook
+          # set `mcl-standard-hooks`: it is adopted by that name, and this
+          # repository adds its own hooks to it. The set's `src` is its own
+          # source tree (its helpers live there), not this repository.
+          # tests/test_flake_standard_hook_set.sh
+          standardHooks = import "${inputs.standard-hook-source}/git-hooks/standard-hooks.nix" {
+            inherit pkgs;
+            lib = pkgs.lib;
+            src = inputs.standard-hook-source;
+          };
           preCommit = git-hooks.lib.${system}.run {
             src = ./.;
-            hooks = {
-              check-added-large-files.enable = true;
+            hooks = standardHooks // {
               check-merge-conflicts.enable = true;
               lint = {
                 enable = true;
                 name = "just lint";
                 entry = "just lint";
+                # The Nix check runs the hook in a sandbox that has only these.
+                extraPackages = with pkgs; [
+                  bash
+                  coreutils
+                  just
+                  nim
+                  nixfmt-rfc-style
+                ];
                 language = "system";
                 pass_filenames = false;
               };

@@ -9,6 +9,7 @@ Commands:
 - `just test-js`: the JS tests compiled directly, through `tools/nim-js-test-gate.sh`. It and `repro test`'s JS edges judge each run with `tools/nim-js-test-gate.mjs`, which also checks the log for failure sentinels and an `[OK]` line.
 - `just lint`: run Nim and Nix checks.
 - `just format`: format Nim and Nix sources.
+- `just test-hook-set`: check that the flake's git hooks are the named standard hook set (`mcl-standard-hooks`, imported from the pinned `standard-hook-source` input) plus `check-merge-conflicts` and `just lint`. It evaluates the flake, so it runs outside the dev shell.
 
 Structure:
 
