@@ -25,7 +25,7 @@
 ## front-end must keep rendering what it understands.
 
 import std/[json, strutils]
-import ./activity_words
+import ./[activity_words, session_event_types]
 
 export activity_words
 
@@ -344,7 +344,9 @@ proc fleetSessionFromJson*(node: JsonNode): FleetSession =
   let recent = node.child("recent_events")
   if not recent.isNil and recent.kind == JArray:
     for event in recent:
-      result.recent.add(activityFromJson(event))
+      # A wait's kind is part of the wait before it, not a line of its own.
+      if not refinesWait(event.str("type")):
+        result.recent.add(activityFromJson(event))
 
 type
   SessionLabel* = object

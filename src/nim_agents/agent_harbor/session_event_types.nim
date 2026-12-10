@@ -23,7 +23,8 @@
 ##   digest (which refine the commit's own line).
 ## - `sepRefinesWait`: no line of its own. It refines the wait
 ##   (`session_awaiting_input`) it follows, with the same `request`, in
-##   place (`activity_groups`, "Waits").
+##   place: in the timeline (`activity_groups`, "Waits") and in a fleet
+##   row, whose recent events leave it out (`session_replay.foldEvent`).
 ##
 ## The groups sort the union by what an operator does with an event: follow
 ## the work, see the session's own life, answer it, watch its accounts and
@@ -151,6 +152,12 @@ proc showsNoLine*(wire: string): bool =
   ## Whether an event of type `wire` is metadata, folded into no line.
   var entry: SessionEventType
   sessionEventType(wire, entry) and entry.presentation == sepMetadata
+
+proc refinesWait*(wire: string): bool =
+  ## Whether an event of type `wire` refines the wait it follows
+  ## (`sepRefinesWait`): part of that wait, never a line of its own.
+  var entry: SessionEventType
+  sessionEventType(wire, entry) and entry.presentation == sepRefinesWait
 
 proc isSessionEventType*(wire: string): bool =
   var entry: SessionEventType

@@ -9,6 +9,12 @@
 ## activity from it, and `nim_agents/activity_groups` takes a timeline
 ## item's line from it.
 ##
+## An event that only refines another has no line of its own, and its line
+## is empty: a wait's kind (`session_awaiting_input_kind`), which the
+## timeline folds into the wait before it. A digest leaves an empty line out,
+## and a fleet row's recent events skip the event
+## (`session_event_types.refinesWait`).
+##
 ## The words are built from the event's structured fields only. A question's
 ## prompt and options, and an instruction's content, are never part of the
 ## line, because a fleet listing's caller may not own the session; a view
@@ -22,7 +28,7 @@ import std/[json, strutils]
 type
   FleetActivityKind* = enum
     fakQuestion          ## `agent_question`
-    fakAwaitingInput     ## `session_awaiting_input`
+    fakAwaitingInput     ## `session_awaiting_input`, and its kind (no words)
     fakResumed           ## `session_resumed`
     fakStatus            ## `status`
     fakLog               ## `log`
@@ -369,6 +375,11 @@ proc activityLine*(node: JsonNode): ActivityLine =
     let request = requestLabel(node.fieldStr("request"))
     result.text = "Waiting for input" &
       (if request.len > 0: " (" & request & ")" else: "")
+  of "session_awaiting_input_kind":
+    # The wait's kind (`question_pending`, `turn_ended`, `unknown`), sent
+    # right after the wait it refines, with the same `request`: part of that
+    # wait's line, with no words of its own (`sepRefinesWait`).
+    result.kind = fakAwaitingInput
   of "session_resumed":
     result.kind = fakResumed
     let by = node.fieldStr("deliverer")

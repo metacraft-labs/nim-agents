@@ -217,6 +217,17 @@ suite "every type reaches the timeline as a line":
           else:
             check items[0].line != generic
 
+  test "a type that refines a wait has no words, so a fleet row shows none":
+    var refining = 0
+    for entry in SessionEventTypes:
+      checkpoint entry.wire
+      check refinesWait(entry.wire) == (entry.presentation == sepRefinesWait)
+      if entry.presentation == sepRefinesWait:
+        inc refining
+        check activityLine(sampleOf(entry.wire)).text == ""
+    check refining == 1
+    check not refinesWait("invented_future_event")
+
 # ---------------------------------------------------------------------------
 # The first presentations, by hand
 # ---------------------------------------------------------------------------

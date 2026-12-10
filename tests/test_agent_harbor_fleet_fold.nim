@@ -45,6 +45,12 @@ proc said(sec: int; text: string; level = "info"): JsonNode =
 proc asked(sec: int): JsonNode =
   ev(sec, %*{"type": "agent_question", "kind": "single_choice", "prompt": "invented"})
 proc answered(sec: int): JsonNode = ev(sec, %*{"type": "user_input", "content": "invented"})
+proc parks(sec: int; request: string): JsonNode =
+  ev(sec, %*{"type": "session_awaiting_input", "request": request})
+proc waitKind(sec: int; request, kind: string): JsonNode =
+  ## The wait's kind, which Agent Harbor sends right after the wait.
+  ev(sec, %*{"type": "session_awaiting_input_kind", "request": request,
+      "kind": kind})
 
 proc entry(id, prompt: string; plan = ""): FleetSession =
   FleetSession(id: id, prompt: prompt, agentSoftware: "Claude",
@@ -83,8 +89,10 @@ proc replayedFromScratch(session: FleetSession; events: openArray[JsonNode];
   ## The session after its first `count` events, derived from the whole
   ## prefix at once rather than event by event: the status is the last
   ## `status` event's, the session waits on a question when it is live and
-  ## its last event is the agent asking, it ended at its last update when it
-  ## is no longer live, and it carries its last three events.
+  ## its last event, a wait's kind aside, is the agent asking, it ended at its
+  ## last update when it is no longer live, and it carries its last three
+  ## events but a wait's kind, which is part of the wait before it. (A kind
+  ## that settles the wait as a turn's end is written out in its own test.)
   result = session
   let n = max(0, min(count, events.len))
   result.rawStatus = "queued"
@@ -101,16 +109,20 @@ proc replayedFromScratch(session: FleetSession; events: openArray[JsonNode];
     if events[i]{"type"}.getStr == "status":
       result.rawStatus = events[i]{"status"}.getStr
   result.status = parseFleetStatus(result.rawStatus)
+  var kept: seq[int] # the events but each wait's kind
+  for i in 0 ..< n:
+    if events[i]{"type"}.getStr != "session_awaiting_input_kind": kept.add i
   if not result.status.isActive:
     result.endedAtMs = result.updatedAtMs
-  elif n > 0:
-    let last = events[n - 1]
+  elif kept.len > 0:
+    let j = kept[^1]
+    let last = events[j]
     let kind = last{"type"}.getStr
     if kind in ["agent_question", "session_awaiting_input"] or
         (kind == "log" and last{"message"}.getStr.startsWith("agent question")):
       result.awaitingInput = true
-      result.awaitingInputSource = result.id & ":native-question:" & $n
-  for i in max(0, n - 3) ..< n:
+      result.awaitingInputSource = result.id & ":native-question:" & $(j + 1)
+  for i in kept[max(0, kept.len - 3) .. ^1]:
     var line = activityFromJson(events[i])
     line.timestampMs = startMs + events[i]{"timestamp"}.getBiggestInt div 1000
     result.recent.add line
@@ -429,11 +441,52 @@ suite "the fleet fold":
     check not fold.sessions[fold.find("a1")].awaitingInput
     check fold.counts[fcNeedsInput] == 0
 
+  test "a wait's kind is no line in the row's digest and keeps the row waiting":
+    # Agent Harbor parks a session with the wait, then the wait's kind
+    # (`session_awaiting_input_kind`, same request). The row's digest and its
+    # category are what they were after the wait.
+    proc a1(fold: FleetFold): FleetSession = fold.sessions[fold.find("a1")]
+    var fold = initFleetFold(inventedRun().listedAt(T0))
+    check fold.apply(eventFrame("a1", parks(150, "r5"), 5)) == foApplied
+    let digest = fold.digestOf("a1")
+    let recent = fold.a1.recent
+    check recent[^1].text == "Waiting for input (r5)"
+    let pending = waitKind(150, "r5", "question_pending")
+    check fold.apply(eventFrame("a1", pending, 6)) == foApplied
+    check fold.digestOf("a1") == digest
+    check fold.a1.recent == recent
+    check fold.a1.awaitingInputSource == "a1:native-question:5"
+    check fold.a1.waitKindWord == waitWords(wwQuestion)
+    check fold.counts[fcNeedsInput] == 1
+    # The turn ended: the row waits for the next instruction, through the
+    # agent's other events, until the operator's input.
+    const hook = "claude-stop-hook"
+    fold = initFleetFold(inventedRun().listedAt(T0))
+    check fold.apply(eventFrame("a1", parks(150, hook), 5)) == foApplied
+    let parked = fold.digestOf("a1")
+    check fold.a1.recent[^1].text == "Waiting for input (claude stop hook)"
+    let ended = waitKind(150, hook, "turn_ended")
+    check fold.apply(eventFrame("a1", ended, 6)) == foApplied
+    check fold.digestOf("a1") == parked
+    check fold.a1.recent[^1].text == "Waiting for input (claude stop hook)"
+    check fold.a1.statusLabelOf == "needs input"
+    check fold.a1.statusLabelOf(espIdlePromptApart) == "idle"
+    check fold.a1.waitKindWord == waitWords(wwEndedTurn)
+    let more = said(160, "assistant: Anything else?")
+    check fold.apply(eventFrame("a1", more, 7)) == foApplied
+    check fold.counts[fcNeedsInput] == 1
+    check fold.apply(eventFrame("a1", answered(170), 8)) == foApplied
+    check not fold.a1.awaitingInput
+    check fold.counts[fcNeedsInput] == 0
+    for line in fold.digestOf("a1"):
+      check line.text != "session awaiting input kind"
+
 suite "folding a session one event at a time":
   test "sessionAt is foldEvent repeated, and the replay from scratch":
     # `sessionAt` repeats `foldEvent`; both must equal the replay written out
-    # above at every count, for every invented session and for a history
-    # that asks through the server's log line and ends.
+    # above at every count, for every invented session, for a history that
+    # asks through the server's log line and ends, and for one that parks
+    # twice, each wait followed by its kind.
     var histories: seq[(FleetSession, seq[JsonNode], int64)]
     for s in inventedRun().sessions:
       histories.add (s.entry, s.history, s.startMs)
@@ -444,6 +497,13 @@ suite "folding a session one event at a time":
       ev(2, %*{"type": "session_awaiting_input", "request": "s9:question:1"}),
       answered(3), tool(4, "make test"), said(9, "assistant: Done."),
       status(10, "completed"), said(11, "late line")], 1_000_000'i64)
+    # Every wait followed by its kind, as Agent Harbor parks a session.
+    histories.add (FleetSession(id: "s8", prompt: "invented"), @[
+      status(0, "running"), parks(1, "s8:native-question:1"),
+      waitKind(1, "s8:native-question:1", "question_pending"),
+      answered(2), tool(3, "make test"), parks(4, "claude-stop-hook"),
+      waitKind(4, "claude-stop-hook", "unknown"),
+      said(5, "assistant: Done."), status(6, "completed")], 2_000_000'i64)
     var compared = 0
     for (entry, history, startMs) in histories:
       for count in 0 .. history.len:
@@ -455,7 +515,96 @@ suite "folding a session one event at a time":
         check $stepped == $replayed
         check $replayed == $reference
         inc compared
-    check compared == 33
+    check compared == 43
+
+  test "a wait's kind is part of the wait: no line, and the wait goes on":
+    # Agent Harbor parks a session with two events: the wait
+    # (`session_awaiting_input`), then its kind (`session_awaiting_input_kind`,
+    # same `request`). The kind neither ends the wait nor reads as a line.
+    var s = FleetSession(id: "w", status: fsRunning, rawStatus: "running")
+    s.foldEvent(%*{"type": "session_awaiting_input", "request": "r1",
+                   "timestamp": 1}, 1, 0)
+    check s.awaitingInput
+    s.foldEvent(%*{"type": "session_awaiting_input_kind", "request": "r1",
+                   "kind": "question_pending", "timestamp": 2}, 2, 0)
+    check s.awaitingInput
+    check s.awaitingInputSource == "w:native-question:1"
+    check s.recent.len == 1
+    check s.recent[^1].text == "Waiting for input (r1)"
+    for line in s.recent: check line.text != "session awaiting input kind"
+
+  test "a wait's kind settles whether it is a question, as in the timeline":
+    # Expectations written out. The stop hook parks the session; its kind
+    # says whether a question is pending or the agent's turn ended.
+    const hook = "claude-stop-hook"
+    proc stopHook(kind: string): FleetSession =
+      result = FleetSession(id: "w", status: fsRunning, rawStatus: "running")
+      result.foldEvent(parks(1, hook), 1, 0)
+      result.foldEvent(waitKind(1, hook, kind), 2, 0)
+    # A question pending, an unknown kind, or none: the question wait the
+    # wait opened stands, named as the wait named it.
+    for kind in ["question_pending", "unknown", ""]:
+      checkpoint kind
+      let s = stopHook(kind)
+      check s.awaitingInput
+      check s.awaitingInputSource == "w:native-question:1"
+      check s.inputWaitKind == iwQuestion
+      check s.recent.len == 1
+    # The turn ended: still a wait, now for the next instruction.
+    var s = stopHook("turn_ended")
+    check s.awaitingInput
+    check s.awaitingInputSource == "w:turn-ended:2"
+    check s.inputWaitKind == iwIdlePrompt
+    check s.statusLabelOf == "needs input"
+    check s.statusLabelOf(espIdlePromptApart) == "idle"
+    check s.waitKindWord == waitWords(wwEndedTurn)
+    check s.category == fcNeedsInput
+    check s.recent.len == 1
+    check s.recent[0].text == "Waiting for input (claude stop hook)"
+    # A turn's end is no question: the agent's other events do not end it,
+    # and the stop hook parking again with its turn ended renames nothing.
+    s.foldEvent(said(3, "assistant: Anything else?"), 3, 0)
+    s.foldEvent(parks(4, hook), 4, 0)
+    s.foldEvent(waitKind(4, hook, "turn_ended"), 5, 0)
+    check s.awaitingInputSource == "w:turn-ended:2"
+    check s.recent.len == 3
+    # A question pending makes it a question again, which the next event
+    # that is not a question ends, as any question wait.
+    s.foldEvent(parks(5, hook), 6, 0)
+    s.foldEvent(waitKind(5, hook, "question_pending"), 7, 0)
+    check s.awaitingInputSource == "w:native-question:7"
+    check s.inputWaitKind == iwQuestion
+    s.foldEvent(tool(6, "just test"), 8, 0)
+    check not s.awaitingInput
+    # The operator's input ends a turn's end.
+    s = stopHook("turn_ended")
+    s.foldEvent(answered(3), 3, 0)
+    check not s.awaitingInput
+    check s.awaitingInputSource == ""
+    # A turn's end is no question whatever words the session's id holds.
+    var desk = FleetSession(id: "question-desk", status: fsRunning)
+    desk.foldEvent(parks(1, hook), 1, 0)
+    desk.foldEvent(waitKind(1, hook, "turn_ended"), 2, 0)
+    desk.foldEvent(said(3, "assistant: Anything else?"), 3, 0)
+    check desk.awaitingInputSource == "question-desk:turn-ended:2"
+    check desk.inputWaitKind == iwIdlePrompt
+    # A kind with no wait to refine opens none, and is no line.
+    var running = FleetSession(id: "w", status: fsRunning, rawStatus: "running")
+    for kind in ["question_pending", "turn_ended"]:
+      running.foldEvent(waitKind(1, "r9", kind), 1, 0)
+      check not running.awaitingInput
+      check running.recent.len == 0
+      check running.updatedAtMs == 1_000
+    # A wait the listing named for another reason is the listing's.
+    var listed = running
+    listed.awaitingInput = true
+    listed.awaitingInputSource = "settle"
+    listed.foldEvent(waitKind(1, hook, "turn_ended"), 1, 0)
+    check listed.awaitingInputSource == "settle"
+    listed.awaitingInputSource = hook
+    listed.foldEvent(waitKind(1, hook, "question_pending"), 2, 0)
+    check listed.awaitingInputSource == hook
+    check listed.awaitingInput
 
   test "a directory keeps a listing's order and replaces a repeated id":
     let dir = initSessionDirectory([entry("z", "1"), entry("a", "2"), entry("z", "3")])

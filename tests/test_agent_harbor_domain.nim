@@ -346,6 +346,31 @@ suite "the activity digest":
     check digest.len == 2
     check digest[0].text == "Failed to start: auth"
 
+  test "a wait's kind has no words: no line in a digest or a listing":
+    # Agent Harbor sends the wait's kind (`session_awaiting_input_kind`)
+    # right after the wait, with its request; it is part of the wait's line.
+    const words = "Waiting for input (claude stop hook)"
+    let wait = %*{"type": "session_awaiting_input",
+                  "request": "claude-stop-hook", "timestamp": 1}
+    let kind = %*{"type": "session_awaiting_input_kind",
+                  "request": "claude-stop-hook", "kind": "turn_ended",
+                  "timestamp": 2}
+    check activityLine(kind).text == ""
+    check activityLine(kind).kind == fakAwaitingInput
+    check activityLine(kind).eventType == "session_awaiting_input_kind"
+    check informationRank(activityFromJson(kind)) == 0
+    let lines = [activityFromJson(wait), activityFromJson(kind)]
+    check digestActivity(lines).len == 1
+    check digestActivity(lines)[0].lineText == words
+    # A listing's recent events leave it out, as a folded session's do.
+    let listed = fleetSessionFromJson(%*{"id": "s", "status": "running",
+      "awaiting_input": true, "awaiting_input_source": "claude-stop-hook",
+      "recent_events": [wait, kind]})
+    check listed.recent.len == 1
+    check listed.recent[0].text == words
+    check sessionDigest(listed).len == 1
+    check sessionDigest(listed)[0].text == words
+
   test "an answered question gives way to the answer and what followed it":
     # A running session that asked, was answered and went on: the question
     # no longer says what the session is doing, so the work after the
