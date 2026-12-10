@@ -733,3 +733,143 @@ suite "test-run and trace actions":
     check ord(oaStartTestRun) == ord(oaDecideSuggestion) + 1
     check ord(oaDownloadTrace) == ord(oaDecideSuggestion) + 4
     check $oaDecideSuggestion == "decide-suggestion"
+
+const edgePlan = """#+TITLE: Edge Plan
+
+* Document
+  :current_milestone: M2
+
+* Milestones
+
+** M1: First
+   :PROPERTIES:
+   :status: planned
+   :END:
+
+** M0b: Lettered
+   :PROPERTIES:
+   :status: done
+   :END:
+
+*** deliverables
+    - [x] one
+    - [ ] two
+
+*** Verification
+    - status: passing
+    - status: failing
+    - status: failing
+    - test_name: t
+      status: pending
+
+*** Notes
+    - status: passing
+
+** M2: Current
+   :PROPERTIES:
+   :status: in_progress
+   :END:
+
+** M3: Next
+
+* Archive
+  :status: archived
+
+** M9: Archived milestone
+   :status: completed
+"""
+
+suite "initiatives: the parser's edges":
+  test "only headings under * Milestones count, and a later top heading ends the last one":
+    let p = parseMilestoneFile("Edge.milestones.org", edgePlan)
+    var ids: seq[string]
+    for m in p.milestones: ids.add m.id
+    check ids == @["M1", "M0b", "M2", "M3"]
+    # The `:status:` lines under `* Archive` are the document's, not M3's;
+    # the last one wins (M9 is no milestone there).
+    check p.status == "completed"
+    check p.milestones[3].status == "planned"     # no `:status:` of its own
+
+  test "a plan with no * Milestones section counts every milestone heading":
+    let p = parseMilestoneFile("p", """* Phase A
+** A1: Start
+   :status: completed
+* Phase B
+** B1: Finish
+""")
+    var ids: seq[string]
+    for m in p.milestones: ids.add m.id
+    check ids == @["A1", "B1"]
+    check p.summary.progressPercent == 50
+
+  test "a plan with no document status, and one with no milestone":
+    check parseMilestoneFile("p", "* Milestones\n** M1: x\n").status == "unknown"
+    let empty = parseMilestoneFile("p", "")
+    check empty.summary.totalMilestones == 0
+    check empty.summary.progressPercent == 0
+
+  test "sub-headings in any case; verification entries as list items; other sections not counted":
+    let m = parseMilestoneFile("p", edgePlan).milestones[1]
+    check m.deliverables == DeliverableCounts(done: 1, total: 2)
+    check m.verifications == VerificationCounts(passing: 1, failing: 2, pending: 1)
+    check verificationTotals(parseMilestoneFile("p", edgePlan)) ==
+      VerificationCounts(passing: 1, failing: 2, pending: 1)
+
+  test "only `completed` completes a milestone in the summary, though `done` reads as completed":
+    let p = parseMilestoneFile("p", edgePlan)
+    check p.milestones[1].status == "done"
+    check classOf("done") == mscCompleted
+    check statusCounts(p)[mscCompleted] == 1
+    check p.summary.completedMilestones == 0
+    check p.summary.progressPercent == 0
+
+  test "the executive summary is read before * Milestones only":
+    check planExecutiveSummary("* Milestones\n  :executive_summary: late\n") == ""
+
+  test "more milestone ids":
+    check isMilestoneId("M0b")
+    check not isMilestoneId("-M1")
+    check not isMilestoneId("M1.5")
+    check not isMilestoneId("M1_x")
+
+  test "status classes: hyphens, case, active and none":
+    check classOf("in-progress") == mscInProgress
+    check classOf("Active") == mscInProgress
+    check classOf("") == mscPlanned
+    check classOf("Partially Completed") == mscPartial
+    check classOf("shelved") == mscOther
+
+suite "initiatives: progress events and the current milestone":
+  test "completing a milestone that is not current leaves current where it is":
+    var p = parseMilestoneFile("p", edgePlan)
+    check p.applyMilestoneStatus("M1", "completed")
+    check p.currentMilestone == "M2"
+    check p.summary.currentMilestoneTitle == "Current"
+
+  test "current moves forward in plan order, never back to an earlier milestone":
+    var p = parseMilestoneFile("p", edgePlan)
+    check p.applyMilestoneStatus("M2", "completed")
+    check p.currentMilestone == "M3"     # not M1, planned but earlier
+    check p.summary.currentMilestoneTitle == "Next"
+
+  test "the last milestone completing leaves no current milestone":
+    var p = parseMilestoneFile("p", edgePlan)
+    check p.applyMilestoneStatus("M2", "completed")
+    check p.applyMilestoneStatus("M3", "completed")
+    check p.currentMilestone == ""
+    check p.summary.currentMilestoneTitle == ""
+
+suite "initiatives: wire shapes":
+  test "a progress read without a summary has one computed":
+    let p = milestoneFileProgressFromJson(%*{"path": "m.org", "currentMilestone": "M2",
+      "milestones": [{"id": "M1", "title": "One", "status": "completed"},
+                     {"id": "M2", "title": "Two", "status": "planned"}]})
+    check p.summary.totalMilestones == 2
+    check p.summary.completedMilestones == 1
+    check p.summary.progressPercent == 50
+    check p.summary.currentMilestoneTitle == "Two"
+
+  test "a list of initiatives may be a bare array":
+    let listed = initiativesFromJson(%*[{"id": "a", "title": "A"}, {"id": "b"}])
+    check listed.len == 2
+    check listed[0].title == "A"
