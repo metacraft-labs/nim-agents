@@ -62,6 +62,10 @@ const
     "nim_agents/test_run_model",
     "nim_agents/trace_open",
     "nim_agents/review_open",
+    # Deciding an approval request (CTF-M13 (d)): the verdict, the arguments
+    # of `ah approvals decide` and its answer. The host runs `ah`; this half
+    # must reach no transport.
+    "nim_agents/agent_harbor/approval_requests",
   ]
     ## The modules that must reach no transport.
 

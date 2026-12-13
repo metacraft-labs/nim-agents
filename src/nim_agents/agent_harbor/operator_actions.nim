@@ -63,15 +63,18 @@ type
     asRequest = "request"
       ## An agent's approval request (`approval_required`): a step outside
       ## Agent Harbor (a message, an offer, a payment) under a category. A
-      ## person decides it in Agent Harbor's own UI, with the person
-      ## credential (agent-harbor APR-AREQ6), so a front-end shows it and
-      ## hands off (`inbox.approvalHandoffUrl`); `operator_action_requests`
-      ## never sends its decision.
+      ## person decides it with the person credential (agent-harbor
+      ## APR-AREQ6): in Agent Harbor's own UI, or in a front-end the
+      ## operator trusts, through the decision key Agent Harbor holds for it
+      ## (APR-AREQ12; `approval_requests`). A front-end without that shows
+      ## the request and hands off (`inbox.approvalHandoffUrl`);
+      ## `operator_action_requests` never sends its decision.
 
   ApprovalDecision* = enum
     adApprove = "approve"
-    adApproveForSession = "approve_session"
-    adDeny = "deny"
+    adApproveForSession = "approve_session"   ## sudo and network only
+    adDeny = "deny"                           ## sudo and network only
+    adReject = "reject"                       ## an approval request, with a reason
 
   OperatorAction* = object
     kind*: OperatorActionKind
@@ -133,6 +136,15 @@ proc decideApproval*(sessionId, requestId: string; decision: ApprovalDecision;
   OperatorAction(kind: oaDecideApproval, sessionId: sessionId, requestId: requestId,
                  decision: $decision, scope: scope, password: secret(password),
                  itemId: itemId, server: server)
+
+proc decideApprovalRequest*(sessionId, requestId: string; approve: bool;
+                            reason = ""; itemId = "", server = ""): OperatorAction =
+  ## An agent's approval request approved, or rejected with `reason` (the
+  ## action's `text`). It is decided only through a decider the host
+  ## supplies (`approval_requests`).
+  OperatorAction(kind: oaDecideApproval, sessionId: sessionId, requestId: requestId,
+                 decision: $(if approve: adApprove else: adReject), text: reason,
+                 scope: asRequest, itemId: itemId, server: server)
 
 proc cancelLogin*(sessionId, requestId: string; itemId = "", server = ""): OperatorAction =
   ## Withdraws a login request.
