@@ -87,11 +87,12 @@
 ## **Command traces.** A shell command may carry a trace of the processes it
 ## ran (`CommandTrace`: the process tree with each process's argv, working
 ## directory, executable, ids, times, exit status and output, the raw output,
-## and the environment with private values redacted). Agent Harbor serves no
-## such record yet; this module reads the proposed shape from a
-## `command_trace` object on the command's `tool_result`
-## (`commandTraceFromJson`). A command without one has no trace, and a view
-## says so.
+## and the environment). Every variable's name is kept. A value is kept only
+## for a name on `ShownEnvNames`; every other value reads `[private]` from
+## the moment the trace is parsed. Agent Harbor serves no such record yet;
+## this module reads the proposed shape from a `command_trace` object on the
+## command's `tool_result` (`commandTraceFromJson`). A command without one
+## has no trace, and a view says so.
 ##
 ## **Test runs.** A test run of the session (`applyTestRun`) is an item of
 ## its own kind, `tikTestRun`, folded at the run's start time with the line
@@ -298,6 +299,13 @@ const
      field: "kind"),
     (refining: "proxy_rate_limit_absorbed_reason",
      refined: "proxy_rate_limit_absorbed", field: "reason")]
+  ShownEnvNames = ["PATH", "HOME", "PWD", "USER", "SHELL", "LANG", "TERM",
+                   "TZ", "TMPDIR"]
+    ## Environment names whose values a command trace may show. Every other
+    ## value reads `[private]` from parse time. A deny-list of name fragments
+    ## misses credentials (`API_KEY`, `GITHUB_PAT`, `AWS_ACCESS_KEY_ID`), so
+    ## the list is the names that hold none. Tool arguments stay on
+    ## `isPrivateKey`.
   Times = " \xC3\x97"
   Minus = "\xE2\x88\x92"
 
@@ -323,8 +331,11 @@ proc initTimelineFold*(policies = agentHarborPolicies()): TimelineFold =
 proc commandTraceFromJson*(node: JsonNode): CommandTrace =
   ## A command trace in the proposed shape: `processes` (each `pid`, `ppid`,
   ## `argv`, `cwd`, `exe`, `start_ms`, `end_ms`, `exit_code`, `stdout`,
-  ## `stderr`), `raw_output`, and `env` (an object of variables). A variable
-  ## whose name `isPrivateKey` names is redacted, as tool arguments are.
+  ## `stderr`), `raw_output`, and `env` (an object of variables). Every
+  ## variable's name is kept. Its value is kept only when the name is one of
+  ## `ShownEnvNames`; every other value reads `[private]` from here on, so a
+  ## view or a copy of the parsed trace never sees it. Tool-argument
+  ## redaction (`isPrivateKey`) is a different rule and is not used here.
   if node.isNil or node.kind != JObject: return
   let processes = node.fieldChild("processes")
   if not processes.isNil and processes.kind == JArray:
@@ -353,7 +364,7 @@ proc commandTraceFromJson*(node: JsonNode): CommandTrace =
     for name, value in env.pairs:
       let text = if value.kind == JString: value.getStr else: $value
       result.env.add TraceVariable(name: name,
-                                   value: if isPrivateKey(name): "[private]" else: text)
+                                   value: if name in ShownEnvNames: text else: "[private]")
 
 proc failedStage*(trace: CommandTrace): int =
   ## The index of the first process that exited non-zero, or -1.

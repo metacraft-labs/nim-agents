@@ -131,9 +131,10 @@ proc progressFromRaw(raw: JsonNode): tuple[done: int; total: int] =
   result.total = raw{"total"}.wireInt(raw{"totalMilestones"}.wireInt(0))
 
 proc isPrivateKey*(key: string): bool =
-  ## Whether a field or variable named `key` holds a value that must not cross
-  ## the presentation boundary (a credential, an environment, configuration).
-  ## The one rule for tool arguments and for a command trace's environment.
+  ## Whether a tool-argument field named `key` holds a value that must not
+  ## cross the presentation boundary (a credential, an environment,
+  ## configuration). A command trace's environment does not use this
+  ## deny-list; it shows a value only for an allow-list of names.
   let name = key.toLowerAscii()
   name.contains("token") or name.contains("password") or
     name.contains("secret") or name.contains("credential") or
