@@ -797,3 +797,45 @@ suite "orchestration events the server sends with no description":
       if item.line.strip.len == 0: inc empty
     check fold.items.len > 0
     check empty == 0
+
+suite "a command trace's environment":
+  # A variable's value is shown only for a name on a short list that holds
+  # no credential (PATH, HOME, PWD, USER, SHELL, LANG, TERM, TZ, TMPDIR).
+  # Every other value reads `[private]` from the moment the trace is parsed,
+  # so no view or copy action sees it. A deny-list of name fragments cannot
+  # know every credential's name. Every name is still listed.
+  test "values are shown only for listed names, and every name is listed":
+    let trace = commandTraceFromJson(%*{"processes": [{"pid": 1, "argv": ["deploy"]}],
+      "env": {"API_KEY": "k-123", "GITHUB_PAT": "ghp_abc",
+              "AWS_ACCESS_KEY_ID": "AKIA0", "OPENAI_API_KEY": "sk-1",
+              "FOO": "bar",
+              "PATH": "/usr/bin", "HOME": "/home/dev", "PWD": "/work",
+              "USER": "dev", "SHELL": "/bin/sh", "LANG": "C", "TERM": "xterm",
+              "TZ": "UTC", "TMPDIR": "/tmp"}})
+    const expected = ["API_KEY", "GITHUB_PAT", "AWS_ACCESS_KEY_ID",
+                      "OPENAI_API_KEY", "FOO", "PATH", "HOME", "PWD", "USER",
+                      "SHELL", "LANG", "TERM", "TZ", "TMPDIR"]
+    check trace.env.len == expected.len
+    var names: seq[string]
+    for v in trace.env:
+      names.add v.name
+      checkpoint v.name & " = " & v.value
+      case v.name
+      of "PATH": check v.value == "/usr/bin"
+      of "HOME": check v.value == "/home/dev"
+      of "PWD": check v.value == "/work"
+      of "USER": check v.value == "dev"
+      of "SHELL": check v.value == "/bin/sh"
+      of "LANG": check v.value == "C"
+      of "TERM": check v.value == "xterm"
+      of "TZ": check v.value == "UTC"
+      of "TMPDIR": check v.value == "/tmp"
+      of "API_KEY", "GITHUB_PAT", "AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "FOO":
+        check v.value == "[private]"
+      else: check false
+    for name in expected:
+      check name in names
+    var shown = ""
+    for v in trace.env: shown.add v.value & "\n"
+    for secret in ["k-123", "ghp_abc", "AKIA0", "sk-1", "bar"]:
+      check secret notin shown
