@@ -95,6 +95,47 @@ proc shape(fold: TimelineFold): seq[string] =
 proc kindsOf(fold: TimelineFold): seq[TimelineItemKind] =
   for item in fold.items: result.add item.kind
 
+suite "reading the fold without copying its timeline":
+  test "entryCount and lastEntryId follow the timeline, event by event":
+    var fold = initTimelineFold()
+    check fold.entryCount == 0
+    check fold.lastEntryId == ""
+    for i, event in [read(1, "a.py"), read(2, "b.py"), at(3, %*{"type": "status", "status": "completed"})]:
+      discard fold.applyJson(Session, event)
+      let whole = fold.timeline
+      check fold.entryCount == whole.entries.len
+      check fold.lastEntryId ==
+        (if whole.entries.len == 0: "" else: whole.entries[^1].id)
+    check fold.entryCount > 0
+
+suite "a batch folds to what event by event folds to":
+  test "a varied history, batched, gives the same items, nodes and lines":
+    var history: seq[JsonNode] = @[status(1, "running"), instructs(2, "Add jitter.")]
+    for i in 0 ..< 40: history.add read(3 + i, "src/f" & $i & ".py")
+    history.add @[thinks(50, "The retry loop."), model(51),
+      runs(52, "c1", "pytest -q"), finishes(53, "c1", 1, "1 failed"),
+      edits(54, "src/retry.py", 5, 2), runs(55, "c2", "pytest -q"),
+      finishes(56, "c2", 0, "ok"), asks(57, "Ship it?"),
+      waitKind(58, "w1", "question_pending"), status(59, "waiting"),
+      instructs(400, "Yes."), status(401, "running"),
+      search(402, "s1", "grep", "retry"), says(403, "Done."),
+      ends(404, "completed"), status(405, "completed")]
+    let one = foldOf(history)
+    var batch = initTimelineFold()
+    batch.beginBatch()
+    for event in history: discard batch.applyJson(Session, event)
+    batch.endBatch()
+    check batch.items == one.items
+    check batch.nodes == one.nodes
+    check batch.shape == one.shape
+    check batch.timeline == one.timeline
+    check closedFormHolds(batch)
+    # Applied after the batch, an event keeps the nodes up to date again.
+    discard batch.applyJson(Session, read(406, "late.py"))
+    var after = one
+    discard after.applyJson(Session, read(406, "late.py"))
+    check batch.nodes == after.nodes
+
 suite "items: kinds and one line each":
   test "each event kind is classified, and its line is the fleet's words":
     let events = @[

@@ -265,6 +265,9 @@ type
     timeline: ActivityTimeline
     items: seq[TimelineItem]
     nodes: seq[TimelineNode]
+    batching: bool
+      ## Between `beginBatch` and `endBatch`: the nodes are not kept up to
+      ## date event by event; `endBatch` derives them once.
     byEntry: Table[string, int]
     seen: HashSet[string]
     runs: seq[TimelineItem]
@@ -605,7 +608,10 @@ proc summarize(node: var TimelineNode; items: openArray[TimelineItem]) =
   node.runningItem = ""
   let kind = items[node.first].kind
   for i in node.first .. node.last:
-    let item = items[i]
+    # A template, not `let item = items[i]`: under the JavaScript backend a
+    # `let` of an object element is a deep copy, and this loop runs over the
+    # whole open group after every item added to it.
+    template item: untyped = items[i]
     if node.groupKind != tgkRepeat and item.kind != kind: continue
     inc node.count
     if item.state == tisFailed: inc node.failed
@@ -627,7 +633,7 @@ proc buildNodes(items: openArray[TimelineItem]; start: int;
   ## `start` (a gap before `start` included).
   var i = start
   while i < items.len:
-    let item = items[i]
+    template item: untyped = items[i]  # no copy under JS (see `summarize`)
     if items.gapBefore(i, gapMs):
       result.add TimelineNode(id: "gap:" & item.id, kind: tnGap, first: i,
                               last: i - 1,
@@ -690,6 +696,7 @@ proc openTail(fold: TimelineFold): int =
 
 proc rebuildTail(fold: var TimelineFold) =
   ## Re-derives the open tail's nodes, after an append.
+  if fold.batching: return
   let k = fold.openTail
   let start = if k < fold.nodes.len: fold.nodes[k].first
               else: fold.items.len - 1
@@ -698,6 +705,7 @@ proc rebuildTail(fold: var TimelineFold) =
 
 proc resummarize(fold: var TimelineFold; itemIndex: int) =
   ## Updates the counts of the group holding item `itemIndex`.
+  if fold.batching: return
   for node in fold.nodes.mitems:
     if node.kind == tnGroup and node.first <= itemIndex and itemIndex <= node.last:
       node.summarize(fold.items)
@@ -714,6 +722,7 @@ proc arrange(fold: var TimelineFold) =
   ## one place in their start order and then in the order applied; a run
   ## with no start time last. The event nodes are kept as they are, only
   ## renumbered, so a run never splits, joins or recounts a group.
+  if fold.batching: return
   fold.shown.setLen(0)
   fold.shownNodes.setLen(0)
   fold.shownIndex.clear()
@@ -814,7 +823,7 @@ proc refineWait(fold: var TimelineFold; event: AgentEvent;
     if item != before:
       change.updated.add item.id
       if item.kind != before.kind:
-        fold.nodes = nodesOf(fold.items, fold.policies.gapMs)
+        if not fold.batching: fold.nodes = nodesOf(fold.items, fold.policies.gapMs)
     return
 
 proc refineEvent(fold: var TimelineFold; event: AgentEvent;
@@ -898,7 +907,7 @@ proc apply*(fold: var TimelineFold; event: AgentEvent): TimelineChange =
         if fold.refreshItem(target, event):
           result.updated.add fold.items[target].id
         if fold.items[target].kind != oldKind:
-          fold.nodes = nodesOf(fold.items, fold.policies.gapMs)
+          if not fold.batching: fold.nodes = nodesOf(fold.items, fold.policies.gapMs)
         else:
           fold.resummarize(target)
     # A terminal event settles streamed prose of the turn.
@@ -968,6 +977,40 @@ proc nodes*(fold: TimelineFold): seq[TimelineNode] =
 proc itemCount*(fold: TimelineFold): int =
   if fold.runs.len == 0: fold.items.len else: fold.shown.len
 proc timeline*(fold: TimelineFold): ActivityTimeline = fold.timeline
+  ## The whole timeline, as a copy: for a reader that needs all of it. A
+  ## caller that folds event by event reads `entryCount` / `lastEntryId`
+  ## instead, which copy nothing.
+
+proc beginBatch*(fold: var TimelineFold) =
+  ## Starts applying a batch of events, such as a session's history: until
+  ## `endBatch`, `apply` keeps the items and the timeline but not the
+  ## lines' nodes, which it would otherwise re-derive after every event.
+  ## Re-deriving the open group after each of its items made folding a
+  ## history cost O(n^2) in its longest run of one kind (a desktop window
+  ## spent minutes on a long session). Read nothing node-shaped
+  ## (`nodes`, `itemsOf`, `nodeText`, ...) before `endBatch`.
+  fold.batching = true
+
+proc endBatch*(fold: var TimelineFold) =
+  ## Ends a batch: the nodes are derived once from the items, as the
+  ## event-by-event fold keeps them (`nodesOf`), and the test runs are
+  ## placed among them again.
+  if not fold.batching: return
+  fold.batching = false
+  fold.nodes = nodesOf(fold.items, fold.policies.gapMs)
+  if fold.runs.len > 0: fold.arrange()
+
+proc entryCount*(fold: TimelineFold): int =
+  ## How many entries the timeline holds, without copying it.
+  fold.timeline.entries.len
+
+proc lastEntryId*(fold: TimelineFold): string =
+  ## The id of the timeline's newest entry, "" while it has none, without
+  ## copying the timeline. A viewmodel that read `fold.timeline.entries[^1]`
+  ## after every event copied the whole timeline each time, so folding a
+  ## session's history of n events copied O(n^2) entries and held a desktop
+  ## window for minutes.
+  if fold.timeline.entries.len == 0: "" else: fold.timeline.entries[^1].id
 
 proc item*(fold: TimelineFold; index: int): TimelineItem =
   if fold.runs.len == 0: fold.items[index] else: fold.shown[index]
