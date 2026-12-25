@@ -22,6 +22,7 @@ concurrency:
 # former `just test-js` job here repeated a subset of that lane and is gone.
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +66,7 @@ jobs:
   # nothing there) and `just test-hook-set` (the flake's hooks are the named standard set plus this repository's
   # own). Both run `nix` themselves, so they are outside `repro test`.
   test-dev-shell:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +100,7 @@ jobs:
             test-dev-shell.log
             test-hook-set.log
   nix-build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
