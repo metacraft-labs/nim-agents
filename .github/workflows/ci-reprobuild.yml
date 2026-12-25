@@ -64,22 +64,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Mint a GitHub App installation token via the CI Token Provider
-      # app so the reprobuild flake/sibling steps can clone private
-      # metacraft-labs repos (codetracer-native-recorder, runquota,
-      # repo-workspaces, etc.).  GitHub free plan restricts org-level
-      # secrets with visibility ALL from being readable in private repos,
-      # so we mint per-run tokens from the app secrets stored at repo
-      # level (CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY).
-      # Minted before the sibling clones so the workspace-lock manifest
-      # checkout (private metacraft-manifests) can authenticate.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
+      # No App token: every repository this job reads is public (the siblings, the
+      # flake's inputs, the engine's sources), so setup-dev-env's fetches, Nix's and
+      # repro's are anonymous (tools/check-no-app-token.sh, in `just lint`).
 
       - name: Setup dev env (reprobuild flavor)
         # Bounded: on windows-arm64 this step once ran for more than 2.5 hours
@@ -93,7 +80,6 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: reprobuild
-          gh-token: ${{ steps.ci_token.outputs.token }}
 
       - name: repro build
         # Compiles every native and JS test module declared in `repro.nim`

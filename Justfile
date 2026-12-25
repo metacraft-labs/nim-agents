@@ -156,7 +156,7 @@ test-js:
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_consumers.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_load_client.nim
 
-lint: lint-nim lint-nix
+lint: lint-nim lint-nix lint-ci
 
 lint-nim:
     nim check {{paths}} tests/test_acp_launch_prefix.nim
@@ -195,6 +195,10 @@ lint-nim:
 
 lint-nix:
     nixfmt --check flake.nix
+
+# No workflow takes an App token (tools/check-no-app-token.sh).
+lint-ci:
+    bash tools/check-no-app-token.sh .
 
 format: format-nim format-nix
 

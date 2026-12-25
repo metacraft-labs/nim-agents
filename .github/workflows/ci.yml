@@ -42,18 +42,12 @@ jobs:
       # `actions/checkout path: ../<sibling>` steps are refused by
       # actions/checkout ("Repository path ... is not under ..."), and they
       # took each sibling's default branch rather than the locked revision.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
+      # No App token: every repository this job reads is public, so setup-dev-env's
+      # fetches and Nix's are anonymous (tools/check-no-app-token.sh, in `just lint`).
       - name: Setup dev env (nix flavor)
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.SUBSTITUTERS }}
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
       # `shell: bash` is load-bearing, not style. The default `run` shell is
