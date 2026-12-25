@@ -196,9 +196,11 @@ lint-nim:
 lint-nix:
     nixfmt --check flake.nix
 
-# No workflow takes an App token (tools/check-no-app-token.sh).
+# No workflow takes an App token, and every test file is run by some CI job (tools/check-*.sh; each check's own test first).
 lint-ci:
     bash tools/check-no-app-token.sh .
+    bash tools/test-check-tests-in-ci.sh
+    bash tools/check-tests-in-ci.sh .
 
 format: format-nim format-nix
 
@@ -223,3 +225,6 @@ test-dev-shell:
 # it is not part of the in-shell test recipes either.
 test-hook-set:
     bash tests/test_flake_standard_hook_set.sh
+
+# Every test file is run by a CI job (tools/check-tests-in-ci.sh, in `just lint`), except these, each with its reason:
+# ci-excluded: tests/test_harbor_persistent_live.nim — opt-in real Harbor REST/provider integration: it needs an isolated Agent Harbor server, a provider command and an artifacts dir from an outside harness (ISONIM_TEST_HARBOR_URL, ISONIM_TEST_ACP_PROVIDER, ISONIM_TEST_ARTIFACTS), and no repository provides that harness yet

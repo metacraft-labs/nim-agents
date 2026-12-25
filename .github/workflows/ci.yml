@@ -61,6 +61,42 @@ jobs:
         with:
           name: lint-log-${{ join(matrix.runner, '-') }}
           path: lint.log
+  # `just test-dev-shell` (entering the dev shell from another git repository, or from a linked worktree, writes
+  # nothing there) and `just test-hook-set` (the flake's hooks are the named standard set plus this repository's
+  # own). Both run `nix` themselves, so they are outside `repro test`.
+  test-dev-shell:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The macOS leg runs on the ephemeral macOS class, by its bare name (a scale set; see the lint job).
+        runner:
+          [
+            [self-hosted, linux, x64],
+            [self-hosted, linux, arm64],
+            eph-macos-arm64,
+          ]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      # No App token: every repository this job reads is public (tools/check-no-app-token.sh, in `just lint`).
+      - name: Setup dev env (nix flavor)
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          env-flavor: nix
+          substituters: ${{ vars.SUBSTITUTERS }}
+          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
+      # `shell: bash` gives pipefail, so a failing recipe is not hidden by `tee` (see the lint job).
+      - run: dev-exec just test-dev-shell 2>&1 | tee test-dev-shell.log
+        shell: bash
+      - run: dev-exec just test-hook-set 2>&1 | tee test-hook-set.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-dev-shell-logs-${{ join(matrix.runner, '-') }}
+          path: |
+            test-dev-shell.log
+            test-hook-set.log
   nix-build:
     strategy:
       fail-fast: false
