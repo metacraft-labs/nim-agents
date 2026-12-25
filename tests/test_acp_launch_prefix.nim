@@ -83,17 +83,28 @@ os.execv(sys.argv[2],sys.argv[2:])
     let directory = createTempDir("agents-prefix-executable-", "")
     defer: removeDir(directory)
     let python = findExe("python3")
-    let peer = directory / "actual-provider"
-    writeFile(peer, "#!" & python & "\n" & """
+    const peerScript = """
 import json,os,sys
 for line in sys.stdin:
  r=json.loads(line)
  result={'protocolVersion':1,'agentCapabilities':{'text':True}} if r['method']=='initialize' else {'sessionId':json.dumps({'marker':os.environ.get('PREFIX_MARKER'),'args':sys.argv[1:]})}
  print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)
-""")
-    setFilePermissions(peer, {fpUserRead, fpUserWrite, fpUserExec})
+"""
     let wrapper = directory / "wrapper.py"
-    writeFile(wrapper, "import os,sys\nos.environ['PREFIX_MARKER']='scoped-original'\nos.execv(sys.argv[1],sys.argv[1:])\n")
+    when defined(windows):
+      # Windows cannot execute a `#!` script, and it has no exec: the provider
+      # is a `.cmd` shim that runs the same peer under Python, and the wrapper
+      # starts it as a child and exits with its status. The wrapper still sets
+      # the marker before the provider starts, which is what the test checks.
+      let peer = directory / "actual-provider.cmd"
+      writeFile(directory / "actual-provider.py", peerScript)
+      writeFile(peer, "@\"" & python & "\" \"%~dp0actual-provider.py\" %*\r\n")
+      writeFile(wrapper, "import os,subprocess,sys\nos.environ['PREFIX_MARKER']='scoped-original'\nsys.exit(subprocess.call(sys.argv[1:]))\n")
+    else:
+      let peer = directory / "actual-provider"
+      writeFile(peer, "#!" & python & "\n" & peerScript)
+      setFilePermissions(peer, {fpUserRead, fpUserWrite, fpUserExec})
+      writeFile(wrapper, "import os,sys\nos.environ['PREFIX_MARKER']='scoped-original'\nos.execv(sys.argv[1],sys.argv[1:])\n")
     let old = getEnv("ISONIM_ACP_AGENT_CMD")
     defer:
       if old.len > 0: putEnv("ISONIM_ACP_AGENT_CMD", old)
