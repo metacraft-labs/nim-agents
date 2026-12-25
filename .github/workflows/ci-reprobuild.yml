@@ -54,6 +54,10 @@ jobs:
             arch: arm64
             runner: [self-hosted, windows, arm64]
     runs-on: ${{ matrix.runner }}
+    env:
+      # Reprobuild and its toolchain target x64 on Windows, including the
+      # emulated lane on ARM64 hosts (no ARM64 Windows toolchain is published).
+      WINDOWS_DIY_ARCH_OVERRIDE: ${{ contains(matrix.runner, 'windows') && contains(matrix.runner, 'arm64') && 'x64' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -75,6 +79,11 @@ jobs:
           owner: metacraft-labs
 
       - name: Setup dev env (reprobuild flavor)
+        # Bounded: on windows-arm64 this step once ran for more than 2.5 hours
+        # with no limit (run 51604952531). 180, as in the sibling repositories:
+        # a good windows-arm64 setup that builds the engine as x64 takes 106 to
+        # 123 minutes (ten measured), so a tighter bound would stop good runs.
+        timeout-minutes: 180
         # setup-dev-env clones the siblings listed in .github/sibling-repos
         # (codetracer-trace-format, codetracer-trace-format-nim) at the
         # workspace-lock-pinned revisions before materialising the env.

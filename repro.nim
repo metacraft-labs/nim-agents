@@ -120,11 +120,14 @@
 ## exit 0 (or its own internal ``skip()`` when a binary is absent). The two
 ## pure-API tests + all BUILD (compile) edges stay unpooled and parallel.
 ##
-## **Tool provisioning.** ``defaultToolProvisioning "path"`` matches the
-## canonical recipes: the nix dev shell puts ``nim`` + ``gcc`` on ``PATH``, so
-## the weak-local PATH resolver is the right default. It is also required for
-## the ``uses:`` declarations to resolve at all ("typed tool provisioning is
-## required for uses declarations").
+## **Tool provisioning.** On Linux/macOS ``defaultToolProvisioning "path"``
+## matches the canonical recipes: the nix dev shell puts ``nim`` + ``gcc`` on
+## ``PATH``, so the weak-local PATH resolver is the right default. It is also
+## required for the ``uses:`` declarations to resolve at all ("typed tool
+## provisioning is required for uses declarations"). A Windows runner has no
+## dev shell and no ``nim`` on ``PATH`` ("nim >=2.0 was not found in PATH while
+## --tool-provisioning=path is active"), so Windows takes its tools from
+## release archives, as nim-agent-harbor's recipe does.
 
 import repro_project_dsl
 import repro_dsl_stdlib/foreign_env
@@ -273,7 +276,7 @@ package nim_agents:
     when not defined(windows):
       useFlakeDevShell()
 
-  defaultToolProvisioning "path"
+  defaultToolProvisioning (when defined(windows): tarball else: path)
 
   uses:
     # Toolchain floor — the PATH-resolvable binaries the build needs. ``nim``
@@ -292,6 +295,12 @@ package nim_agents:
     "python3 >=3.9"
     # Runs the ``nim js`` output of the JS test matrix (``node`` typed tool).
     "node >=20"
+    when defined(windows):
+      # ``just`` runs recipes with ``sh`` and the repository's scripts are
+      # bash; Linux/macOS get both from the flake dev shell. ``node`` is
+      # declared above for every platform.
+      "sh"
+      "bash >=4"
 
     # Sibling Nim-library producers (SC-11 develop-mode from-source
     # consumption). ``src/nim_agents/client.nim`` + ``src/nim_agents.nim`` +
