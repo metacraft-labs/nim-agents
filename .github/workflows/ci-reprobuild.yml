@@ -44,9 +44,12 @@ jobs:
           - os: linux
             arch: arm64
             runner: [self-hosted, linux, arm64]
+          # The macOS leg runs on the ephemeral macOS class, so every job starts from a fresh VM. The class is a runner
+          # scale set: GitHub routes to it only when its name is the whole runs-on value, so it is written bare, never
+          # in a label list ([self-hosted, eph-macos-arm64] would match no runner and wait until cancelled).
           - os: macos
             arch: arm64
-            runner: [self-hosted, macos, arm64]
+            runner: eph-macos-arm64
           - os: windows
             arch: x64
             runner: [self-hosted, windows, x64]
