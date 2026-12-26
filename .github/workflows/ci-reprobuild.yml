@@ -63,7 +63,7 @@ jobs:
       # emulated lane on ARM64 hosts (no ARM64 Windows toolchain is published).
       WINDOWS_DIY_ARCH_OVERRIDE: ${{ contains(matrix.runner, 'windows') && contains(matrix.runner, 'arm64') && 'x64' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # No App token: every repository this job reads is public (the siblings, the
       # flake's inputs, the engine's sources), so setup-dev-env's fetches, Nix's and
@@ -124,7 +124,7 @@ jobs:
       # artifacts are the only way to find out why any of it actually fails.
       - name: Upload logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: reprobuild-logs-${{ matrix.os }}-${{ matrix.arch }}
           path: |

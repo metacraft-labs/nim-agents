@@ -37,7 +37,7 @@ jobs:
           ]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Siblings (nim-acp, nim-agent-harbor, nim-everywhere) are cloned by
       # setup-dev-env at the revisions repro.lock pins. The old per-repo
       # `actions/checkout path: ../<sibling>` steps are refused by
@@ -57,7 +57,7 @@ jobs:
       # `bash --noprofile --norc -eo pipefail`.
       - run: dev-exec just lint 2>&1 | tee lint.log
         shell: bash
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: lint-log-${{ join(matrix.runner, '-') }}
@@ -117,9 +117,9 @@ jobs:
           ]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Setup Nix
-        uses: metacraft-labs/devops-modules/.github/setup-nix@dev
+        uses: metacraft-labs/devops-modules/.github/setup-nix@d23a2edd79e82d5812a1a161e88fa3c46dddb00b
         with:
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
           substituters: ${{ vars.SUBSTITUTERS }}
@@ -127,7 +127,7 @@ jobs:
       # As in the lint job: without pipefail, `| tee` masks failure.
       - run: nix build .#default 2>&1 | tee nix-build.log
         shell: bash
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: nix-build-log-${{ join(matrix.runner, '-') }}
