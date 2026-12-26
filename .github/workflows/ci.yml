@@ -46,7 +46,7 @@ jobs:
       # No App token: every repository this job reads is public, so setup-dev-env's
       # fetches and Nix's are anonymous (tools/check-no-app-token.sh, in `just lint`).
       - name: Setup dev env (nix flavor)
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@34504b1dd1d8f5d67dee2c3c24026960e754d591
         with:
           env-flavor: nix
           substituters: ${{ vars.SUBSTITUTERS }}
@@ -78,11 +78,13 @@ jobs:
             eph-macos-arm64,
           ]
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # No App token: every repository this job reads is public (tools/check-no-app-token.sh, in `just lint`).
       - name: Setup dev env (nix flavor)
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@34504b1dd1d8f5d67dee2c3c24026960e754d591
         with:
           env-flavor: nix
           substituters: ${{ vars.SUBSTITUTERS }}
@@ -92,7 +94,7 @@ jobs:
         shell: bash
       - run: dev-exec just test-hook-set 2>&1 | tee test-hook-set.log
         shell: bash
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: test-dev-shell-logs-${{ join(matrix.runner, '-') }}
