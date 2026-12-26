@@ -455,6 +455,44 @@ suite "tiers 1 and 2, from the diff":
     check cards[3].hunks[0].section == "### ORB-AREQ5 Bounded steps"
     for c in cards: check not c.requirementUnknown
 
+  test "the current -REQ form places every line as the retired -AREQ form does":
+    # The same diff and the same files with every id in its current form,
+    # `<NS>-REQ<n>`: the cards are the same, with the ids as written.
+    proc current(text: string): string = text.replace("-AREQ", "-REQ")
+    let reqCards = extractTierCards(parseUnifiedDiff(current(SpecDiff)),
+      [wholeFile("specs/Propagator.md", current(PropagatorBase),
+                 current(PropagatorResult))])
+    # `check`, not `require`: a failed `require` ends the whole test program,
+    # and the cases after this one would not run.
+    check reqCards.len == cards.len
+    var tier1: seq[(string, RequirementChange)]
+    for c in reqCards:
+      if c.tier == stRequirement: tier1.add (c.requirement, c.change)
+    check tier1 == @[("ORB-REQ3", rcModified), ("ORB-REQ7", rcAdded),
+                     ("ORB-REQ2", rcRemoved), ("ORB-REQ5", rcModified),
+                     ("ORB-REQ4", rcModified)]
+    if reqCards.len == cards.len:
+      check reqCards[1].heading == "ORB-REQ7 Steps are reported"
+      check reqCards[4].heading == "ORB-REQ4 New title"
+    for c in reqCards: check not c.requirementUnknown
+
+  test "a requirement heading in either form, and the near misses":
+    check requirementHeading("### ACME-REQ12: Title").id == "ACME-REQ12"
+    check requirementHeading("### ACME-REQ12: Title").heading == "ACME-REQ12: Title"
+    check requirementHeading("### A1-REQ3").ok
+    check requirementHeading("### ACME-AREQ12: Title").id == "ACME-AREQ12"
+    check not requirementHeading("#### ACME-REQ1 Deeper").ok
+    check not requirementHeading("### acme-REQ1 lower").ok
+    check not requirementHeading("### ACME-REQ Title").ok
+    check not requirementHeading("### ACME-REQ1x Title").ok
+    # near misses: one letter off, a doubled dash, no dash, or no namespace
+    check not requirementHeading("### ACME-RQ1 Title").ok
+    check not requirementHeading("### ACME-REQS1 Title").ok
+    check not requirementHeading("### ACME-BREQ1 Title").ok
+    check not requirementHeading("### ACME--REQ1 Title").ok
+    check not requirementHeading("### ACMEREQ1 Title").ok
+    check not requirementHeading("### -REQ1 Title").ok
+
   test "with no spec file read whole, one card says its requirement is unknown":
     # The hunks show ORB-AREQ3's heading and name ORB-AREQ5's after `@@`;
     # neither places a line.

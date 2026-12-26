@@ -36,22 +36,23 @@
 ## **Tiers.** The Spec Changes tab shows three tiers. Tiers 1 and 2 are read
 ## from the change's diff, deterministically (no model is involved in what a
 ## screen shows): one tier-1 card per authoritative requirement -- a
-## `### <NS>-AREQ<n>` heading -- added, changed or removed in a hunk of a
-## spec file, and one tier-2 card per changed governance file (`AGENTS.md`,
-## `CLAUDE.md`, `.ah/manager/**`, `.ah/autonomy.md`). Which requirement a
-## changed line belongs to is looked up in its spec file as a whole
-## (`WholeFile`) -- a removed line in the file before the change, an added
-## line in the file after it -- and never in the headings its hunk happens to
-## show: a hunk shows only a few lines around the change, and the heading git
-## prints after `@@` is the nearest heading of any level, if there is one. A
-## line whose file could not be read as a whole goes to a card that says its
-## requirement is unknown (`TierCard.requirementUnknown`). Tier 3 is the
-## record's entries, one card per changed spec. An entry's `sections` never
-## makes it a tier-1 card: the diff decides. A distilled update that a
-## workspace holds back for the operator's approval is a *staged* tier-1 or
-## tier-2 card (`TierCard.staged`, with Approve & Apply, Discard and Request
-## Changes); it is not committed, so neither the plan nor the diff can say
-## it, and only the served record carries it (`ReviewRecord.stagedCards`).
+## `### <NS>-REQ<n>` (or the retired `<NS>-AREQ<n>`) heading -- added, changed
+## or removed in a hunk of a spec file, and one tier-2 card per changed
+## governance file (`AGENTS.md`, `CLAUDE.md`, `.ah/manager/**`,
+## `.ah/autonomy.md`). Which requirement a changed line belongs to is looked
+## up in its spec file as a whole (`WholeFile`) -- a removed line in the file
+## before the change, an added line in the file after it -- and never in the
+## headings its hunk happens to show: a hunk shows only a few lines around
+## the change, and the heading git prints after `@@` is the nearest heading
+## of any level, if there is one. A line whose file could not be read as a
+## whole goes to a card that says its requirement is unknown
+## (`TierCard.requirementUnknown`). Tier 3 is the record's entries, one card
+## per changed spec. An entry's `sections` never makes it a tier-1 card: the
+## diff decides. A distilled update that a workspace holds back for the
+## operator's approval is a *staged* tier-1 or tier-2 card
+## (`TierCard.staged`, with Approve & Apply, Discard and Request Changes); it
+## is not committed, so neither the plan nor the diff can say it, and only
+## the served record carries it (`ReviewRecord.stagedCards`).
 ##
 ## **Tests.** The Tests tab classifies a status by its leading token
 ## (`passing`, `failing`, `pending`, and the aliases `passed`, `failed`,
@@ -113,7 +114,7 @@ type
     ## A tier-1 or tier-2 card, read from the diff.
     tier*: SpecTier
     path*: string
-    requirement*: string     ## tier 1: the requirement's id (`ACME-AREQ3`)
+    requirement*: string     ## tier 1: the requirement's id (`ACME-REQ3`)
     heading*: string         ## tier 1: its heading line, without `###`
     requirementUnknown*: bool
       ## tier 1: the card holds a spec file's changed lines whose file was
@@ -571,16 +572,20 @@ proc parseReviewRecord*(path, content: string): ReviewRecord =
 # ---------------------------------------------------------------------------
 
 proc requirementHeading*(line: string): tuple[ok: bool, id, heading: string] =
-  ## `### <NS>-AREQ<n> <title>` (the namespace upper-case letters and digits
-  ## starting with a letter, `n` digits); `ok` false for any other line.
+  ## `### <NS>-REQ<n> <title>` or `### <NS>-AREQ<n> <title>` (the namespace
+  ## upper-case letters and digits starting with a letter, `n` digits); `ok`
+  ## false for any other line. `<NS>-REQ<n>` is the current form of a
+  ## requirement id; `-AREQ` is the retired one, still accepted because
+  ## specs written before the change carry it.
   let t = line.strip
   if not t.startsWith("### "): return
   let heading = t[4 .. ^1].strip
   var i = 0
   while i < heading.len and heading[i] in {'A'..'Z', '0'..'9'}: inc i
   if i == 0 or heading[0] notin {'A'..'Z'}: return
-  if not heading.continuesWith("-AREQ", i): return
-  i += "-AREQ".len
+  if heading.continuesWith("-REQ", i): i += "-REQ".len
+  elif heading.continuesWith("-AREQ", i): i += "-AREQ".len
+  else: return
   let digitsStart = i
   while i < heading.len and heading[i] in Digits: inc i
   if i == digitsStart: return
@@ -638,9 +643,10 @@ proc fenceOf(line: string): tuple[ch: char, n: int, rest: string] =
 
 proc requirementSections(lines: openArray[string]): seq[LineRequirement] =
   ## For each line of a spec file, the requirement it stands under: the last
-  ## `### <NS>-AREQ<n>` heading above it, unless a `#`, `##` or `###`
-  ## heading comes between them (a `####` or deeper heading does not end a
-  ## requirement). A line inside a fenced code block is never a heading.
+  ## `### <NS>-REQ<n>` (or `<NS>-AREQ<n>`) heading above it, unless a `#`,
+  ## `##` or `###` heading comes between them (a `####` or deeper heading
+  ## does not end a requirement). A line inside a fenced code block is never
+  ## a heading.
   var current: LineRequirement
   var fence: tuple[ch: char, n: int]   # the open fence's marker; n 0 if none
   for line in lines:
