@@ -1,8 +1,10 @@
 ## The review record of nim-agents: a plan's spec changes, tests,
 ## implementation details and key source files read from its milestones
 ## file, the approval grammar, the tiers read from the change's diff and its
-## spec files read whole, and the tabs. Every input is an invented plan, spec
-## file or `git diff` text written out here; no fake or mock is involved.
+## spec files read whole, and the tabs; and a session's branch changes as
+## Agent Harbor serves them. Every input is an invented plan, spec file,
+## `git diff` text or served JSON written out here; no fake or mock is
+## involved.
 
 import std/[json, options, strutils, unittest]
 import nim_agents/agent_harbor/[review_record, change_diff, initiatives]
@@ -1045,3 +1047,112 @@ suite "the proposed served record":
       (stGovernance, true, "AGENTS.md"),
       (stSpec, false, "specs/Propagator.md"), (stSpec, false, "specs/Telemetry.md"),
       (stSpec, false, "specs/Glossary.md"), (stSpec, false, "specs/Units.md")]
+
+suite "a session's branch changes, as served":
+  const served = """{"repo":"/work/orbit","branch":"session/orbit-steps",
+    "sessionId":"5e551011-0000-4000-8000-00000000c0de","sessionAlias":"orbit steps",
+    "stage":"waiting_for_review",
+    "record":{"areq_changes":[{"id":"ORB-REQ9","path":"specs/Propagator.md","change":"added"}],
+      "wide_blast_radius":[],
+      "spec_files":[{"path":"specs/Propagator.md","status":"modified","category":"spec",
+        "wide_blast_radius":false}],
+      "test_files":[{"path":"tests/test_steps.nim","status":"added","category":"test",
+        "wide_blast_radius":false}],
+      "implementation_files":[{"path":"src/steps.nim","status":"added",
+        "category":"implementation","wide_blast_radius":true},
+        {"path":"specs/Propagator.md","status":"modified","category":"implementation"}],
+      "other_files":[{"path":"README.md","status":"modified","category":"other"}]},
+    "byMilestone":[{"key":"ORB-M2","label":"Step counter","kind":"milestone",
+      "record":{"spec_files":[],"test_files":[],"implementation_files":[
+        {"path":"src/steps.nim","status":"added","category":"implementation"}],
+        "other_files":[]}},
+      {"key":"unattributed","label":"Unattributed","kind":"milestone","record":{"other_files":[
+        {"path":"README.md","status":"modified","category":"other"}]}}],
+    "byCommit":[{"key":"1a2b3c4","label":"count steps","kind":"commit","record":{}},
+      {"key":"5d6e7f8","label":"document steps","kind":"commit","record":{"other_files":[
+        {"path":"README.md","status":"modified","category":"other"}]}}]}"""
+
+  test "every field is read, the record's members in snake_case":
+    let c = branchChangesFromJson(parseJson(served))
+    check c.repo == "/work/orbit"
+    check c.branch == "session/orbit-steps"
+    check c.sessionId == "5e551011-0000-4000-8000-00000000c0de"
+    check c.sessionAlias == "orbit steps"
+    check c.stage == bsWaitingForReview
+    check c.stageText == "waiting_for_review"
+    check c.record.specFiles.len == 1
+    check c.record.specFiles[0] == BranchFileChange(path: "specs/Propagator.md",
+      status: "modified", category: "spec", wideBlastRadius: false)
+    check c.record.testFiles[0].path == "tests/test_steps.nim"
+    check c.record.implementationFiles[0].wideBlastRadius
+    check not c.record.implementationFiles[1].wideBlastRadius
+    check c.record.otherFiles[0].status == "modified"
+    check c.byMilestone.len == 2
+    check c.byMilestone[0].key == "ORB-M2"
+    check c.byMilestone[1].key == "unattributed"
+    check c.byMilestone[0].kind == "milestone"
+    check c.byMilestone[0].record.implementationFiles[0].path == "src/steps.nim"
+    check c.byCommit.len == 2
+    check c.byCommit[0].label == "count steps"
+    check c.byCommit[0].record.isEmpty
+    check c.byCommit[1].key == "5d6e7f8"
+    check not c.byCommit[1].record.isEmpty
+
+  test "a record is empty only with no file in any of its four lists":
+    let one = BranchFileChange(path: "x", status: "deleted", category: "other")
+    check BranchRecord().isEmpty
+    check not BranchRecord(specFiles: @[one]).isEmpty
+    check not BranchRecord(testFiles: @[one]).isEmpty
+    check not BranchRecord(implementationFiles: @[one]).isEmpty
+    check not BranchRecord(otherFiles: @[one]).isEmpty
+    check BranchRecord(otherFiles: @[one]).committedPaths == @["x"]
+
+  test "the committed paths: each once, spec, test, implementation, other":
+    let c = branchChangesFromJson(parseJson(served))
+    check c.record.committedPaths == @["specs/Propagator.md", "tests/test_steps.nim",
+      "src/steps.nim", "README.md"]
+    check BranchRecord().committedPaths.len == 0
+
+  test "each stage, as a reader says it":
+    for (text, stage, label) in [("working", bsWorking, "working"),
+        ("waiting_for_review", bsWaitingForReview, "waiting for review"),
+        ("landing", bsLanding, "landing"),
+        ("landed_elsewhere", bsOther, "landed elsewhere"), ("", bsOther, "")]:
+      let c = branchChangesFromJson(%*{"stage": text})
+      check c.stage == stage
+      check c.stageLabel == label
+
+  test "a session with no branch, and a branch with nothing committed":
+    let none = branchChangesFromJson(parseJson("""{"repo":"","branch":"",
+      "sessionId":"s","sessionAlias":null,"stage":"working",
+      "record":{"areq_changes":[],"wide_blast_radius":[],"spec_files":[],
+      "test_files":[],"implementation_files":[],"other_files":[]},
+      "byMilestone":[],"byCommit":[]}"""))
+    check none.branch == ""
+    check none.sessionAlias == ""
+    check none.record.isEmpty
+    check none.byCommit.len == 0
+
+  test "leniently: missing, mistyped and unknown fields read as empty":
+    let absent: JsonNode = nil
+    check branchChangesFromJson(absent).record.isEmpty
+    for node in [newJNull(), %*[], %*"text", %*{}, %*{"record": "x", "byCommit": {},
+        "repo": 3, "stage": 1, "extra": true}]:
+      let c = branchChangesFromJson(node)
+      check c.repo == ""
+      check c.branch == ""
+      check c.stage == bsOther
+      check c.record.isEmpty
+      check c.byCommit.len == 0
+      check c.byMilestone.len == 0
+    let c = branchChangesFromJson(parseJson("""{"record":{"spec_files":[
+      {"status":"added"}, "specs/a.md", {"path":"specs/b.md","wide_blast_radius":"yes"}],
+      "specFiles":[{"path":"camel/ignored.md"}]},
+      "byCommit":[3, {"key":"k"}]}"""))
+    check c.record.specFiles.len == 1
+    check c.record.specFiles[0].path == "specs/b.md"
+    check not c.record.specFiles[0].wideBlastRadius
+    check c.record.committedPaths == @["specs/b.md"]
+    check c.byCommit.len == 1
+    check c.byCommit[0].key == "k"
+    check c.byCommit[0].record.isEmpty

@@ -65,6 +65,8 @@
 ## Only the inline layout (the four subsections inside each milestone) is
 ## read. `reviewRecordFromJson` reads the proposed served form of the same
 ## record leniently, as `initiativeFromJson` reads the proposed initiatives.
+## `branchChangesFromJson` reads what Agent Harbor serves today for a
+## session's branch, `GET /api/v1/sessions/{id}/changes`, leniently too.
 ##
 ## Signal-free and app-agnostic; identical on the C and JS targets.
 
@@ -985,3 +987,127 @@ proc reviewRecordFromJson*(node: JsonNode): ReviewRecord =
       if k.kind == JString: rm.keySourceFiles.add KeySourceFile(path: k.getStr)
       else: rm.keySourceFiles.add KeySourceFile(path: k.str("path"), purpose: k.str("purpose"))
     result.milestones.add rm
+
+# ---------------------------------------------------------------------------
+# A session's branch changes, as served
+# ---------------------------------------------------------------------------
+
+type
+  BranchStage* = enum
+    ## Where the session's branch is. `bsOther` is a stage this reader does
+    ## not know; `BranchChanges.stageText` keeps it as served.
+    bsWorking = "working"
+    bsWaitingForReview = "waiting_for_review"
+    bsLanding = "landing"
+    bsOther = ""
+
+  BranchFileChange* = object
+    ## One committed file of the branch: `status` is `added`, `modified` or
+    ## `deleted`; `category` is `spec`, `test`, `implementation` or `other`.
+    path*: string
+    status*: string
+    category*: string
+    wideBlastRadius*: bool
+
+  BranchRecord* = object
+    ## The branch's committed files, by category, in the server's order. The
+    ## served record also lists the requirements it changed
+    ## (`areq_changes`) and its files of wide blast radius; neither list is
+    ## read here. A reader derives the requirement cards from the session's
+    ## own diff, and each file of wide blast radius is also in its category's
+    ## list, with `wideBlastRadius` set.
+    specFiles*: seq[BranchFileChange]
+    testFiles*: seq[BranchFileChange]
+    implementationFiles*: seq[BranchFileChange]
+    otherFiles*: seq[BranchFileChange]
+
+  BranchChangeGroup* = object
+    ## The changes of one milestone or one commit: `kind` is `milestone` or
+    ## `commit`, and `key` the milestone id, the commit's SHA or
+    ## `unattributed`.
+    key*: string
+    label*: string
+    kind*: string
+    record*: BranchRecord
+
+  BranchChanges* = object
+    ## A session's branch: its net committed change against the branch it
+    ## lands on, and the same split by milestone and by commit. `branch` is
+    ## empty when the session has no branch.
+    repo*: string
+    branch*: string
+    sessionId*: string
+    sessionAlias*: string
+    stage*: BranchStage
+    stageText*: string   ## the stage as served
+    record*: BranchRecord
+    byMilestone*: seq[BranchChangeGroup]
+    byCommit*: seq[BranchChangeGroup]
+
+proc branchFilesOf(node: JsonNode; key: string): seq[BranchFileChange] =
+  for f in node.arr(key):
+    if f.kind != JObject: continue
+    let path = f.str("path")
+    if path.len == 0: continue
+    let wide = f.getOrDefault("wide_blast_radius")
+    result.add BranchFileChange(path: path, status: f.str("status"),
+      category: f.str("category"),
+      wideBlastRadius: not wide.isNil and wide.kind == JBool and wide.getBool)
+
+proc branchRecordOf(node: JsonNode): BranchRecord =
+  ## The record's members are snake_case, as served.
+  BranchRecord(specFiles: node.branchFilesOf("spec_files"),
+    testFiles: node.branchFilesOf("test_files"),
+    implementationFiles: node.branchFilesOf("implementation_files"),
+    otherFiles: node.branchFilesOf("other_files"))
+
+proc branchGroupsOf(node: JsonNode; key: string): seq[BranchChangeGroup] =
+  for g in node.arr(key):
+    if g.kind != JObject: continue
+    result.add BranchChangeGroup(key: g.str("key"), label: g.str("label"),
+      kind: g.str("kind"), record: branchRecordOf(g.getOrDefault("record")))
+
+proc branchChangesFromJson*(node: JsonNode): BranchChanges =
+  ## The answer to `GET /api/v1/sessions/{id}/changes`, whose shape is the
+  ## server's `BranchChanges`
+  ## (https://github.com/agent-harbor/agent-harbor/blob/agents/crates/ah-rest-server/src/review_record.rs),
+  ## read leniently: unknown fields are ignored, and a missing or mistyped
+  ## one is empty. The outer object and its groups are camelCase; a
+  ## record's members are snake_case. A file entry without a path is
+  ## dropped.
+  let stageText = node.str("stage")
+  result = BranchChanges(repo: node.str("repo"), branch: node.str("branch"),
+    sessionId: node.str("sessionId"), sessionAlias: node.str("sessionAlias"),
+    stageText: stageText,
+    stage: (case stageText
+            of $bsWorking: bsWorking
+            of $bsWaitingForReview: bsWaitingForReview
+            of $bsLanding: bsLanding
+            else: bsOther),
+    record: branchRecordOf(
+      if node.isNil or node.kind != JObject: nil else: node.getOrDefault("record")),
+    byMilestone: node.branchGroupsOf("byMilestone"),
+    byCommit: node.branchGroupsOf("byCommit"))
+
+proc committedPaths*(record: BranchRecord): seq[string] =
+  ## Every committed path of the record, once each, a deleted file's
+  ## included: the spec, test, implementation and other files, in that
+  ## order.
+  for files in [record.specFiles, record.testFiles,
+                record.implementationFiles, record.otherFiles]:
+    for f in files:
+      if f.path notin result: result.add f.path
+
+proc isEmpty*(record: BranchRecord): bool =
+  record.specFiles.len == 0 and record.testFiles.len == 0 and
+    record.implementationFiles.len == 0 and record.otherFiles.len == 0
+
+proc stageLabel*(changes: BranchChanges): string =
+  ## The stage as a reader says it: `working`, `waiting for review` or
+  ## `landing`; a stage this reader does not know, as served with its `_`
+  ## read as spaces.
+  case changes.stage
+  of bsWorking: "working"
+  of bsWaitingForReview: "waiting for review"
+  of bsLanding: "landing"
+  of bsOther: changes.stageText.replace('_', ' ')
