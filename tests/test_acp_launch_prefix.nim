@@ -43,13 +43,20 @@ os.execv(sys.argv[2],sys.argv[2:])
     putEnv("ISONIM_CODEX_ACP_CMD", python)
     putEnv("ORDINARY_SETTING", "ordinary-value")
     let exact = @[peer, "", "space value", "quotes: '\" $()", "line\nbreak", "α"]
+    # The idle timeout is silence until a frame arrives, so it includes the
+    # two-stage interpreter start (Python wrapper, then execv of the peer).
+    # Measured launch-to-first-answer on this Linux host, all three factories:
+    # idle 26-37 ms; 32 busy loops on 4 CPUs 205-266 ms; the same load with
+    # the client niced onto one busy CPU 14.3-16.5 s. A 1000 ms / 5000 ms
+    # budget expired during that start. 30 s idle and 60 s hard cover the
+    # measured loaded start; the silent-peer case below still uses 80 ms.
     for kind in [aakClaude, aakCodex, aakCustom]:
       var client = if kind == aakCustom:
           fromAcpAgent(kind, extraArgs = exact[2 .. ^1], cmd = "python3", args = exact[0 .. 1],
-            idleTimeoutMs = 1000, hardDeadlineMs = 5000,
+            idleTimeoutMs = 30_000, hardDeadlineMs = 60_000,
             launchPrefix = @[python, wrapper, "prefix-value"])
         else:
-          fromAcpAgent(kind, extraArgs = exact, idleTimeoutMs = 1000, hardDeadlineMs = 5000,
+          fromAcpAgent(kind, extraArgs = exact, idleTimeoutMs = 30_000, hardDeadlineMs = 60_000,
             launchPrefix = @[python, wrapper, "prefix-value"])
       try:
         let initialization = client.acp.initialize(InitializeRequest(protocolVersion: 1,
