@@ -43,13 +43,15 @@ os.execv(sys.argv[2],sys.argv[2:])
     putEnv("ISONIM_CODEX_ACP_CMD", python)
     putEnv("ORDINARY_SETTING", "ordinary-value")
     let exact = @[peer, "", "space value", "quotes: '\" $()", "line\nbreak", "α"]
+    # This case checks argv, prefix, environment and executable, not speed:
+    # it takes the library's default timeouts, like the executable-override
+    # case below. The 80 ms alias case covers the timeout path.
     for kind in [aakClaude, aakCodex, aakCustom]:
       var client = if kind == aakCustom:
           fromAcpAgent(kind, extraArgs = exact[2 .. ^1], cmd = "python3", args = exact[0 .. 1],
-            idleTimeoutMs = 1000, hardDeadlineMs = 5000,
             launchPrefix = @[python, wrapper, "prefix-value"])
         else:
-          fromAcpAgent(kind, extraArgs = exact, idleTimeoutMs = 1000, hardDeadlineMs = 5000,
+          fromAcpAgent(kind, extraArgs = exact,
             launchPrefix = @[python, wrapper, "prefix-value"])
       try:
         let initialization = client.acp.initialize(InitializeRequest(protocolVersion: 1,
