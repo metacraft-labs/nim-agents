@@ -818,6 +818,14 @@ suite "wire numbers past every target's int":
     check progress.files[0].completedMilestones == lo
     check progress.files[0].progressPercent == hi
 
+  test "milestone files that are not a list read as none":
+    for body in ["{}", """{"files": null}""", """{"files": {}}"""]:
+      let answer = body
+      let client = fromHarbor(newHarborClient("http://harbor.invalid",
+        proc(req: HttpRequest): HttpResponse = HttpResponse(status: 200, body: answer)))
+      check client.milestoneProgress(AgentSession(id: "s", taskId: "t",
+        backend: abkHarbor)).files.len == 0
+
 suite "common client role instructions":
   test "ACP role instructions use actual session/new metadata without a user primer":
     var requests: seq[JsonNode]

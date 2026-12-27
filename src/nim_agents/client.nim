@@ -635,7 +635,9 @@ proc agentSessionLoadFromJson*(node: JsonNode): AgentSessionLoad =
       backend: parseAgentBackendKind(node{"backend"}.getStr("acp"))),
     state: parseAgentSessionLoadState(node{"state"}.getStr("unavailable")),
     message: node{"message"}.getStr(""))
-  for entry in node{"events"}.items:
+  # `toJson` always writes the list; another producer's object without one
+  # reads as a session with no events.
+  for entry in node{"events"}.getElems():
     result.events.add agentEventFromJson(entry)
 
 proc loadSession*(client: var AgentClient; sessionId: string; cwd = "";
@@ -1176,11 +1178,9 @@ proc milestoneProgress*(client: AgentClient;
   let filesNode =
     if node.kind == JArray:
       node
-    elif node.kind == JObject and node.hasKey("files") and not node["files"].isNil:
-      node["files"]
     else:
-      newJArray()
-  for item in filesNode.items:
+      node{"files"}
+  for item in filesNode.getElems():
     let summary = item{"summary"}
     result.files.add AgentMilestoneFile(
       path: item{"path"}.getStr(""),

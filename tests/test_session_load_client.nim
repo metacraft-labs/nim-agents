@@ -224,3 +224,7 @@ suite "nim-agents loadSession":
     check restored.events[0].kind == aekToolCall
     check restored.events[0].toolName == "Edit file"
     check restored.events[1].text == "done"
+
+  test "agents_load_session_without_a_list_of_events_reads_as_none":
+    for body in ["{}", """{"state":"loaded","events":null}""", """{"state":"loaded","events":{}}"""]:
+      check agentSessionLoadFromJson(parseJson(body)).events.len == 0
