@@ -28,6 +28,6 @@
 #
 # Cross-repo siblings cloned by setup-dev-env at the explicit SHAs
 # pinned below.
-nim-acp=b66b546764cf309e0f59c6eb7c5fbd7c6e458f08  # exact existing repro.lock dependency
-nim-agent-harbor=10de866f3d2517034e529fdd9a77a6b6114f4fe8  # exact existing repro.lock dependency
-nim-everywhere=100bf30cfc6b0f1dc2aa71d9aee3f03080a0fb4e  # exact existing repro.lock dependency
+nim-acp=806aeafd7789b6219081fec237feeb342ccca0c6  # exact existing repro.lock dependency
+nim-agent-harbor=5fcd79bc2a110d676750a2c51eed6b3001cb87a5  # exact existing repro.lock dependency
+nim-everywhere=749e9470f2477ef5a6255a3fc155342062067295  # exact existing repro.lock dependency
