@@ -18,7 +18,9 @@ import nim_everywhere
 import nim_agent_harbor
 import nim_agents/agent_harbor/[operator_actions, operator_action_requests]
 
-const base = "http://harbor.test"
+const base = "https://harbor.test"
+  ## https: the client sends a sudo password over plain http to a loopback
+  ## address only.
 
 proc client(): HarborClient =
   newHarborClient(base, proc(request: HttpRequest): HttpResponse =
