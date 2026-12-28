@@ -103,8 +103,13 @@ proc unquoteGitPath(text: string): string =
     if c == '\\' and i + 1 < t.len - 1:
       let n = t[i + 1]
       case n
-      of 'n': result.add '\n'; i += 2
+      of 'a': result.add '\a'; i += 2
+      of 'b': result.add '\b'; i += 2
       of 't': result.add '\t'; i += 2
+      of 'n': result.add '\n'; i += 2
+      of 'v': result.add '\v'; i += 2
+      of 'f': result.add '\f'; i += 2
+      of 'r': result.add '\r'; i += 2
       of '"': result.add '"'; i += 2
       of '\\': result.add '\\'; i += 2
       of '0'..'7':
