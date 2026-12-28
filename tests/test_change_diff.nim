@@ -330,6 +330,116 @@ diff --git "a/caf\303\251.md" "b/caf\303\251.md"
     check diff.files.paths == @["notes/line\nbreak.md", "say \"hi\".md",
                                 "back\\slash.md", "caf\xC3\xA9.md"]
 
+  test "a quoted path's escapes: bell, backspace, vertical tab, form feed, carriage return":
+    # The first file's text is a real `git diff` (git 2.43.0) of
+    # `notes/with<CR>cr.md` after that file's one line changed from `old` to
+    # `new`. The test embeds the diff text; it does not create a file whose
+    # name holds a control character (Windows cannot).
+    let crDiff = parseUnifiedDiff("""
+diff --git "a/notes/with\rcr.md" "b/notes/with\rcr.md"
+index 3367afd..3e75765 100644
+--- "a/notes/with\rcr.md"
++++ "b/notes/with\rcr.md"
+@@ -1 +1 @@
+-old
++new
+""")
+    check crDiff.files.len == 1
+    check crDiff.files[0].path == "notes/with\rcr.md"
+    check crDiff.files[0].path != "notes/withrcr.md"
+    check (crDiff.files[0].added, crDiff.files[0].removed) == (1, 1)
+
+    let each = parseUnifiedDiff("""
+diff --git "a/notes/with\abell.md" "b/notes/with\abell.md"
+--- "a/notes/with\abell.md"
++++ "b/notes/with\abell.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/notes/with\bbs.md" "b/notes/with\bbs.md"
+--- "a/notes/with\bbs.md"
++++ "b/notes/with\bbs.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/notes/with\vvt.md" "b/notes/with\vvt.md"
+--- "a/notes/with\vvt.md"
++++ "b/notes/with\vvt.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/notes/with\fff.md" "b/notes/with\fff.md"
+--- "a/notes/with\fff.md"
++++ "b/notes/with\fff.md"
+@@ -1 +1 @@
+-a
++b
+diff --git "a/notes/with\rcr.md" "b/notes/with\rcr.md"
+--- "a/notes/with\rcr.md"
++++ "b/notes/with\rcr.md"
+@@ -1 +1 @@
+-a
++b
+""")
+    check each.files.len == 5
+    check each.files.paths == @["notes/with\abell.md", "notes/with\bbs.md",
+                                "notes/with\vvt.md", "notes/with\fff.md",
+                                "notes/with\rcr.md"]
+    check each.files[0].path[10] == '\x07'
+    check each.files[1].path[10] == '\x08'
+    check each.files[2].path[10] == '\x0B'
+    check each.files[3].path[10] == '\x0C'
+    check each.files[4].path[10] == '\x0D'
+
+    # Several of the five in one name, next to an octal escape git writes
+    # for a byte it does not give a letter (`\001`).
+    let mixed = parseUnifiedDiff("""
+diff --git "a/notes/mix\a\r\001end.md" "b/notes/mix\a\r\001end.md"
+--- "a/notes/mix\a\r\001end.md"
++++ "b/notes/mix\a\r\001end.md"
+@@ -1 +1 @@
+-a
++b
+""")
+    check mixed.files.len == 1
+    check mixed.files[0].path == "notes/mix\a\r\x01end.md"
+
+    let renamed = parseUnifiedDiff("""
+diff --git "a/notes/old\rname.md" "b/notes/new\rname.md"
+similarity index 100%
+rename from "notes/old\rname.md"
+rename to "notes/new\rname.md"
+""")
+    check renamed.files.len == 1
+    check renamed.files[0].status == csRenamed
+    check renamed.files[0].oldPath == "notes/old\rname.md"
+    check renamed.files[0].path == "notes/new\rname.md"
+
+    # Escapes known before this change, a bare path, and an escape git never
+    # writes (`\q`: the letter is kept) stay as they were.
+    let unchanged = parseUnifiedDiff("""
+diff --git "a/notes/line\nbreak.md" "b/notes/line\nbreak.md"
+--- "a/notes/line\nbreak.md"
++++ "b/notes/line\nbreak.md"
+@@ -1 +1 @@
+-a
++b
+diff --git a/plain.md b/plain.md
+--- a/plain.md
++++ b/plain.md
+@@ -1 +1 @@
+-a
++b
+diff --git "a/odd\q.md" "b/odd\q.md"
+--- "a/odd\q.md"
++++ "b/odd\q.md"
+@@ -1 +1 @@
+-a
++b
+""")
+    check unchanged.files.len == 3
+    check unchanged.files.paths == @["notes/line\nbreak.md", "plain.md", "oddq.md"]
+
   test "the mnemonic prefixes git may write in place of a/ and b/":
     let diff = parseUnifiedDiff("""
 diff --git i/src/a.nim w/src/a.nim
